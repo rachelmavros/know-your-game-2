@@ -4,6 +4,7 @@
 //   /api/scores?league=EPL&start=2026-08-22&end=2026-09-15
 
 import { scoreCompetition, isNationalTv, scoreTennisMatch } from './_verdict.js';
+import { fetchScoreboardRange } from './_espn.js';
 
 const LEAGUE_PATH = {
   WNBA: 'basketball/wnba', MLB: 'baseball/mlb', NBA: 'basketball/nba',
@@ -101,28 +102,32 @@ export default async function handler(req, res) {
   const path = LEAGUE_PATH[league];
   if (!path) return res.status(400).json({ games: [] });
 
-  const start = String(req.query.start || '').replace(/-/g, '');
-  const end = String(req.query.end || '').replace(/-/g, '');
-  // ESPN's football endpoints (NFL, CFB) reject date-range queries (400), and
-  // the no-date default only returns the current week. Fetch that, then the
-  // following week by number, so a two-week window actually covers two weeks.
+  // ESPN's football endpoints (NFL, CFB) work by week, not date: the no-date
+  // default returns the current week, so fetch that plus the following week by
+  // number. Every other league goes through the per-day helper in _espn.js.
   const isFootball = league === 'NFL' || league === 'CFB';
-  const dates = isFootball ? '' : (start ? (end && end !== start ? `${start}-${end}` : start) : '');
   const base = `https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard`;
 
   try {
-    const r = await fetch(dates ? `${base}?dates=${dates}&limit=400` : base);
-    if (!r.ok) return res.status(200).json({ games: [], _status: r.status });
-    const j = await r.json();
-    const events = [...(j.events || [])];
-    if (isFootball && j.week && j.week.number && j.season) {
-      try {
-        const nr = await fetch(`${base}?seasontype=${j.season.type}&week=${j.week.number + 1}&dates=${j.season.year}`);
-        if (nr.ok) {
-          const seen = new Set(events.map(e => e.id));
-          for (const e of ((await nr.json()).events || [])) if (!seen.has(e.id)) events.push(e);
-        }
-      } catch { /* the current week alone is still useful */ }
+    let events;
+    if (isFootball) {
+      const r = await fetch(base);
+      if (!r.ok) return res.status(200).json({ games: [], _status: r.status });
+      const j = await r.json();
+      events = [...(j.events || [])];
+      if (j.week && j.week.number && j.season) {
+        try {
+          const nr = await fetch(`${base}?seasontype=${j.season.type}&week=${j.week.number + 1}&dates=${j.season.year}`);
+          if (nr.ok) {
+            const seen = new Set(events.map(e => e.id));
+            for (const e of ((await nr.json()).events || [])) if (!seen.has(e.id)) events.push(e);
+          }
+        } catch { /* the current week alone is still useful */ }
+      }
+    } else {
+      const got = await fetchScoreboardRange(path, start0, end0);
+      if (got.status !== 200) return res.status(200).json({ games: [], _status: got.status });
+      events = got.events;
     }
     const games = [];
     for (const ev of events) {

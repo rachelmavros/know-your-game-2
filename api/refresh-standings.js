@@ -1,3 +1,4 @@
+import { fetchScoreboardRange } from './_espn.js';
 // api/refresh-standings.js — daily Vercel Cron. Pulls standings from ESPN's
 // free feed for WNBA (single league-wide table) and MLB / NBA / NFL (split by
 // conference/league). Caches to Supabase app_cache key='standings'. ESPN is a
@@ -192,11 +193,9 @@ async function buildTennisRankings(tour) {
 // has no standings feed for it, so we compute Group A/B/C/D tables ourselves
 // from completed match results across the tournament's fixed date window.
 // (Group letter only exists as free text in each game's `notes` headline.)
-const FIBA_WC_WINDOW = { start: '20260904', end: '20260914' };
+const FIBA_WC_WINDOW = { start: '2026-09-04', end: '2026-09-14' };
 async function buildFibaGroups() {
-  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/fiba/scoreboard?dates=${FIBA_WC_WINDOW.start}-${FIBA_WC_WINDOW.end}&limit=200`);
-  if (!r.ok) return {};
-  const j = await r.json();
+  const j = await fetchScoreboardRange('basketball/fiba', FIBA_WC_WINDOW.start, FIBA_WC_WINDOW.end);
   const table = {}; // group letter -> { teamName -> row }
   for (const ev of (j.events || [])) {
     const comp = (ev.competitions || [])[0];
