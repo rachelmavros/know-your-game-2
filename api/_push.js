@@ -1,6 +1,7 @@
 // api/_push.js — shared helpers for personalized push notifications.
 // (Underscore prefix = not a routable endpoint, just an import.)
 import webpush from 'web-push';
+import { fetchScoreboardRange } from './_espn.js';
 
 const SPORT_EMOJI = { WNBA: '🏀', MLB: '⚾', WC: '⚽', NBA: '🏀' };
 
@@ -161,25 +162,31 @@ function stakesFor(comp, H, A, isFootball) {
   return { series: '', stakes: '', hot: false };
 }
 
+// "World Series - Game 6" → "World Series · Game 6". Names the league when the
+// round alone is ambiguous ("Eastern Conference Playoffs" could be any sport).
+function stageName(league, headline) {
+  const stage = (headline || `${league} Playoffs`).replace(/\s+-\s+/g, ' · ');
+  const selfNamed = stage.includes(league) || TITLE_RE.test(stage) || /\b(AFC|NFC|CFP)\b/.test(stage);
+  return selfNamed ? stage : `${league} ${stage}`;
+}
+
 async function fetchLeagueBig(league, path, startKey, endKey) {
   const base = `https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard`;
   const isFootball = league === 'NFL' || league === 'CFB';
-  const urls = [];
-  if (isFootball) {
-    // Football rejects date ranges; the default (current week) + next week covers a 7-day window.
-    urls.push(base);
-  } else {
-    urls.push(`${base}?dates=${startKey.replace(/-/g, '')}-${endKey.replace(/-/g, '')}&limit=300`);
-  }
   const events = [];
   try {
-    const r = await fetch(urls[0]);
-    if (!r.ok) return [];
-    const j = await r.json();
-    events.push(...(j.events || []));
-    if (isFootball && j.week && j.season) {
-      const nr = await fetch(`${base}?seasontype=${j.season.type}&week=${j.week.number + 1}&dates=${j.season.year}`).catch(() => null);
-      if (nr && nr.ok) events.push(...(((await nr.json()).events) || []));
+    if (isFootball) {
+      // Football works by week: the default (current week) + next week covers a 7-day window.
+      const r = await fetch(base);
+      if (!r.ok) return [];
+      const j = await r.json();
+      events.push(...(j.events || []));
+      if (j.week && j.season) {
+        const nr = await fetch(`${base}?seasontype=${j.season.type}&week=${j.week.number + 1}&dates=${j.season.year}`).catch(() => null);
+        if (nr && nr.ok) events.push(...(((await nr.json()).events) || []));
+      }
+    } else {
+      events.push(...(await fetchScoreboardRange(path, startKey, endKey)).events);
     }
   } catch { return []; }
 
@@ -190,8 +197,14 @@ async function fetchLeagueBig(league, path, startKey, endKey) {
     seen.add(ev.id);
     const comp = (ev.competitions || [])[0];
     if (!comp) continue;
-    const headline = ((comp.notes || [])[0] || {}).headline || '';
-    const post = (ev.season && ev.season.type === 3) || (comp.series && comp.series.type === 'playoff');
+    // MLS (and other soccer) skip notes and use custom season types, but the
+    // season slug still says "eastern-conference-playoffs---semifinals".
+    const slug = (ev.season && ev.season.slug) || '';
+    const slugTitle = /playoff|final|cup/i.test(slug)
+      ? slug.split('---').map(p => p.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())).join(' - ')
+      : '';
+    const headline = ((comp.notes || [])[0] || {}).headline || slugTitle;
+    const post = (ev.season && ev.season.type === 3) || (comp.series && comp.series.type === 'playoff') || !!slugTitle;
     if (!post && !BIG_REGULAR_RE.test(headline)) continue;
     // College bowl season is ~40 games; only the playoff itself is alert-worthy.
     if (league === 'CFB' && !/playoff|cfp|national championship/i.test(headline)) continue;
@@ -205,14 +218,16 @@ async function fetchLeagueBig(league, path, startKey, endKey) {
     if (dateKey < startKey || dateKey > endKey) continue;
     let network = '';
     for (const b of (comp.broadcasts || [])) { if (Array.isArray(b.names) && b.names[0]) { network = b.names[0]; break; } }
-    const { series, stakes, hot } = stakesFor(comp, H, A, isFootball);
+    // Single knockout games, like football: MLS past round one, in-season cup knockouts.
+    const knockout = isFootball || (league === 'MLS' && !/round one/i.test(headline)) || /cup - (semi|quarter|champ)/i.test(headline);
+    const { series, stakes, hot } = stakesFor(comp, H, A, knockout);
     const title = TITLE_RE.test(headline);
     out.push({
       league, dateKey, time: ctTime(iso), network,
       home: (H.team && H.team.displayName) || '', away: (A.team && A.team.displayName) || '',
       homeShort: nickname(H), awayShort: nickname(A),
       // "World Series - Game 6" → "World Series · Game 6"
-      stage: (headline || `${league} Playoffs`).replace(/\s+-\s+/g, ' · '),
+      stage: stageName(league, headline),
       series, stakes, isTitle: title,
       // Ranking: title games, then must-win/clinch games, then the rest.
       weight: (title ? 100 : 0) + (hot ? 40 : 0) + (stakes === 'Winner take all' ? 30 : 0),
