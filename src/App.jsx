@@ -811,6 +811,14 @@ const SEASON_CONTEXT = {
       { date: "2027-02-07", label: "Super Bowl", when: "Early February", phase: "Super Bowl" },
     ],
   },
+  NHL: {
+    start: "2026-10-07", detail: "The 82-game regular season runs October to April. Sixteen teams make the playoffs, and the Stanley Cup takes four best-of-seven rounds to win.",
+    milestones: [
+      { date: "2026-10-07", label: "Season opens", when: "Early October", phase: "Regular season" },
+      { date: "2027-04-17", label: "Playoffs begin", when: "Mid-April", phase: "Playoffs" },
+      { date: "2027-06-03", label: "Stanley Cup Final", when: "June", phase: "Stanley Cup Final" },
+    ],
+  },
   NBA: {
     start: "2026-10-20", preLabel: "Off-season", detail: "The Knicks beat the Spurs 4–1 for the 2026 title. The league is in its off-season — training camps open late September, and the new season tips off in October.",
     milestones: [
@@ -866,25 +874,30 @@ function seasonStatus(league, todayK) {
   const passedPhases = ms.filter(m => m.n <= t && m.phase);
 
   const started = t >= startN;
+  // The last milestone (Finals, title game) runs a couple of weeks; after that
+  // the season is over and the league is off-season until it's updated.
+  const ended = t > lastN + (ctx.endGraceDays != null ? ctx.endGraceDays : 21);
   const pct = !started ? 0
     : Math.max(2, Math.min(100, Math.round(((t - startN) / Math.max(1, lastN - startN)) * 100)));
-  const phase = !started ? (ctx.preLabel || "Off-season")
+  const phase = ended ? "Off-season" : !started ? (ctx.preLabel || "Off-season")
     : (passedPhases.length ? passedPhases[passedPhases.length - 1].phase : "Underway");
 
   return {
-    pct, phase, next, detail: ctx.detail, started,
+    pct, phase, next, started, ended,
+    detail: ended ? (ctx.offDetail || "That season's in the books — it's the off-season until next year's schedule starts.") : ctx.detail,
     daysToNext: next ? next.n - t : null,
     // Sort key: in-season leagues first, furthest along at the top; leagues
     // that haven't started sort to the bottom by how soon they begin.
-    sortKey: started ? 1000 - pct : 2000 + Math.max(0, startN - t),
+    // Finished seasons go last of all, behind leagues we don't track.
+    sortKey: ended ? 6000 + (t - lastN) : started ? 1000 - pct : 2000 + Math.max(0, startN - t),
     milestones: ms,
   };
 }
 
 // Season-aware priority for ordering sport pills/filters everywhere: leagues
 // playing right now, and further along into their season/tournament, sort
-// first (a low sortKey wins). Leagues with no tracked season context (NHL,
-// MLS, WC) fall to the back since we can't say how "live" they are.
+// first (a low sortKey wins). Leagues with no tracked season context
+// (MLS, WC) fall behind them, and finished seasons go last.
 function sportPriority(lg) {
   const st = seasonStatus(lg, todayKey());
   return st ? st.sortKey : 5000;
@@ -1504,13 +1517,11 @@ function VerdictLine({ level, why }) {
 }
 
 // One-sentence description for a game — no network call, built entirely from
-// data already on the card. Curated games (hand-written summary) use that;
-// everything else is built from the same "why" reasons already computed for
-// the verdict badge, so it costs nothing extra to show.
+// data already on the card. Curated games (hand-written summary) use that.
+// Never falls back to the verdict "why" reasons: every card already shows
+// those right under the badge, so repeating them read as a duplicate line.
 function gameBlurb(game) {
   if (game.summary && game.summary.trim() !== (game.tagline || "").trim()) return game.summary;
-  const reasons = (game.verdictWhy || []).filter(Boolean);
-  if (reasons.length) return reasons.slice(0, 3).join(" · ");
   // Tennis (USO) often has no records/rank to generate a "why" reason, but
   // the round itself — and the final score once it's over — is real info
   // that isn't shown anywhere else on the card.
@@ -1681,42 +1692,97 @@ function useBroadcasts() {
 }
 
 // Watch options: shows the primary channel + a "see all" expander when there are several.
+// Compact "Watch" split-button: tap the main part to open the primary
+// network; the ▾ opens the other ways to watch as a small menu.
 function WatchOptions({ game, color, big }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(null); // null = closed, else {top, left} for the fixed menu
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(null); };
+    const closeNow = () => setOpen(null);
+    document.addEventListener("pointerdown", close);
+    window.addEventListener("scroll", closeNow, true);
+    return () => { document.removeEventListener("pointerdown", close); window.removeEventListener("scroll", closeNow, true); };
+  }, [open]);
+  // Positioned against the viewport (cards clip overflow for their rounded corners).
+  const toggle = e => {
+    e.stopPropagation();
+    if (open) return setOpen(null);
+    const r = ref.current.getBoundingClientRect();
+    setOpen({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 200)) });
+  };
   const all = getWatchOptions(game);
   const primary = all[0];
   const extra = all.slice(1);
-  const pad = big ? "10px 18px" : "7px 14px";
+  const h = big ? 34 : 30;
   const fs = big ? 13 : 12;
 
   return (
-    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-      <a href={primary.url} target="_blank" rel="noopener noreferrer" style={{
-        display: "inline-flex", alignItems: "center", gap: 6, background: color, color: "#fff",
-        padding: pad, borderRadius: big ? 7 : 6, fontSize: fs, fontWeight: 700, textDecoration: "none",
-      }}>▶ Watch on {primary.name}</a>
-
-      {extra.length > 0 && !open && (
-        <button onClick={() => setOpen(true)} style={{
-          background: "transparent", color: color, border: `1px solid ${color}`,
-          padding: pad, borderRadius: big ? 7 : 6, fontSize: fs, fontWeight: 700,
-          cursor: "pointer", fontFamily: "inherit",
-        }}>+{extra.length} more way{extra.length > 1 ? "s" : ""} to watch</button>
+    <div ref={ref} style={{ position: "relative", display: "inline-flex", height: h, borderRadius: h / 2, background: color, flexShrink: 0 }}>
+      <a href={primary.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} style={{
+        display: "inline-flex", alignItems: "center", gap: 6, color: "#fff", textDecoration: "none",
+        padding: extra.length ? "0 10px 0 13px" : "0 14px", fontSize: fs, fontWeight: 700, whiteSpace: "nowrap",
+      }}>▶ {primary.name}</a>
+      {extra.length > 0 && (
+        <button onClick={toggle} aria-label="More ways to watch" aria-expanded={!!open} style={{
+          border: "none", borderLeft: "1px solid rgba(255,255,255,0.3)", background: "transparent", color: "#fff",
+          padding: "0 10px", cursor: "pointer", fontSize: 10, fontFamily: "inherit", borderRadius: `0 ${h / 2}px ${h / 2}px 0`,
+        }}>▼</button>
       )}
-
-      {open && extra.map(o => (
-        <a key={o.name} href={o.url} target="_blank" rel="noopener noreferrer" style={{
-          display: "inline-flex", alignItems: "center", gap: 5,
-          background: C.lineSoft, color: C.inkMid, padding: pad,
-          borderRadius: big ? 7 : 6, fontSize: fs, fontWeight: 600, textDecoration: "none",
-        }}>▶ {o.name}</a>
-      ))}
       {open && (
-        <button onClick={() => setOpen(false)} style={{
-          background: "none", border: "none", color: C.inkFaint, cursor: "pointer",
-          fontSize: fs, fontWeight: 600, fontFamily: "inherit", padding: "0 4px",
-        }}>show less</button>
+        <div style={{
+          position: "fixed", top: open.top, left: open.left, zIndex: 60, minWidth: 180, background: C.surface,
+          border: `1px solid ${C.line}`, borderRadius: 10, boxShadow: "0 10px 30px rgba(20,32,43,0.16)", padding: 5,
+        }}>
+          <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: "0.1em", color: C.inkFaint, padding: "6px 9px 4px" }}>ALSO ON</div>
+          {extra.map(o => (
+            <a key={o.name} href={o.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} style={{
+              display: "block", padding: "8px 9px", borderRadius: 7, fontSize: 13, fontWeight: 600, color: C.ink, textDecoration: "none",
+            }}>▶ {o.name}</a>
+          ))}
+        </div>
       )}
+    </div>
+  );
+}
+
+// Round bell toggle for game alerts — an icon, not a full button.
+function AlertBell({ on, onClick, size = 30 }) {
+  return (
+    <button onClick={e => { e.stopPropagation(); onClick(); }} aria-label={on ? "Remove alert" : "Alert me"} aria-pressed={on}
+      title={on ? "Alert set — tap to remove" : "Alert me"} style={{
+      width: size, height: size, borderRadius: "50%", flexShrink: 0, cursor: "pointer", padding: 0,
+      display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: size * 0.45,
+      background: on ? C.redSoft : C.surface, border: `1px solid ${on ? C.red : C.line}`,
+      filter: on ? "none" : "grayscale(1)", opacity: on ? 1 : 0.75,
+    }}>🔔</button>
+  );
+}
+
+// Tap a team name/logo to open that team's page (replaces the separate
+// "learn about" buttons that used to crowd every card).
+function TeamTap({ league, team, children }) {
+  return (
+    <span role="button" tabIndex={0} title={`About ${team}`}
+      onClick={e => { e.stopPropagation(); NAV_VIEW_TEAM && NAV_VIEW_TEAM(league, team); }}
+      onKeyDown={e => { if (e.key === "Enter") NAV_VIEW_TEAM && NAV_VIEW_TEAM(league, team); }}
+      style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>{children}</span>
+  );
+}
+
+// One-line rating key: a segmented bar in the verdict colors, labels beneath.
+function RatingKey({ style }) {
+  return (
+    <div style={{ marginTop: 24, ...style }}>
+      <div style={{ display: "flex", height: 5, borderRadius: 3, overflow: "hidden", gap: 2 }}>
+        {VERDICT_TIERS.map(t => <span key={t} style={{ flex: 1, background: VERDICT[t].dot }} />)}
+      </div>
+      <div style={{ display: "flex", marginTop: 5 }}>
+        {VERDICT_TIERS.map(t => (
+          <span key={t} style={{ flex: 1, fontSize: 10, fontWeight: 700, color: C.inkFaint, textAlign: "center" }}>{VERDICT[t].short}</span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1859,6 +1925,20 @@ function FilterBar({ filters, setFilters, games = [] }) {
   );
 }
 
+// Single sport picker in the same dropdown style as the home filters.
+function LeagueDropdown({ leagues, value, onChange, allLabel, style }) {
+  const icon = lg => <span style={{ fontSize: 17, lineHeight: 1 }}>{SPORT_EMOJI[lg] || "🏟️"}</span>;
+  const opts = [
+    ...(allLabel ? [{ value: "ALL", label: allLabel, icon: icon("ALL") }] : []),
+    ...leagues.map(lg => ({ value: lg, label: leagueLabel(lg), icon: icon(lg) })),
+  ];
+  return (
+    <div style={{ display: "flex", maxWidth: 320, marginBottom: 16, ...style }}>
+      <FilterDropdown label="SPORT" value={value} options={opts} onChange={onChange} accent={LEAGUE_COLORS[value] || C.red} />
+    </div>
+  );
+}
+
 /* ─── EXPANDABLE "OTHER GAME" ROW ─────────────────────────── */
 // Condensed one-liner that unfolds into the full game card when tapped.
 function ExpandableOtherGame({ game, alertOn, onAlert, first }) {
@@ -1912,15 +1992,15 @@ function HeroCard({ game, alertOn, onAlert }) {
         {/* Team crests alongside the matchup — every other card shows them, and
             the hero is the one a casual fan looks at first. */}
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+          <TeamTap league={game.league} team={game.away}>
             <TeamLogo team={game.away} size={38} />
             <span style={{ fontSize: 28, fontWeight: 900, color: C.ink, lineHeight: 1.1, letterSpacing: "-0.02em" }}>{game.away}</span>
-          </span>
+          </TeamTap>
           <span style={{ fontSize: 17, color: C.inkFaint, fontWeight: 400 }}>{game.atWord || "at"}</span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+          <TeamTap league={game.league} team={game.home}>
             <TeamLogo team={game.home} size={38} />
             <span style={{ fontSize: 28, fontWeight: 900, color: C.ink, lineHeight: 1.1, letterSpacing: "-0.02em" }}>{game.home}</span>
-          </span>
+          </TeamTap>
         </div>
         <div style={{ marginBottom: 10 }}><VerdictLine level={game.verdict} why={game.verdictWhy} /></div>
         {(() => {
@@ -1928,20 +2008,10 @@ function HeroCard({ game, alertOn, onAlert }) {
           if (!blurb) return null;
           return <p style={{ fontSize: 14, color: C.inkMid, lineHeight: 1.6, margin: "0 0 14px", maxWidth: 500 }}>{blurb}</p>;
         })()}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", margin: "0 0 14px" }}>
-          <MatchupBreakdown game={game} />
-          <TeamLinks game={game} />
-        </div>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <WatchOptions game={game} color={lc} big />
-          <button onClick={() => onAlert(game.id)} style={{
-            display: "inline-flex", alignItems: "center", gap: 7,
-            background: alertOn ? C.redSoft : C.surface,
-            color: alertOn ? C.red : C.inkDim,
-            border: `1px solid ${alertOn ? C.red : C.line}`,
-            padding: "10px 16px", borderRadius: 7, cursor: "pointer",
-            fontSize: 13, fontWeight: 700, fontFamily: "inherit",
-          }}>{alertOn ? "🔔 Alert set" : "🔕 Remind me"}</button>
+          <MatchupBreakdown game={game} />
+          <span style={{ marginLeft: "auto" }}><AlertBell on={alertOn} onClick={() => onAlert(game.id)} size={34} /></span>
         </div>
       </div>
     </div>
@@ -1952,29 +2022,6 @@ function HeroCard({ game, alertOn, onAlert }) {
 // Module-level nav bridge: a game card can jump the app to the Players tab
 // for one of its teams. App wires this up on mount.
 let NAV_VIEW_TEAM = null;
-
-// "Learn about this team" deep-links for BOTH teams in a game. Kept separate
-// from MatchupBreakdown so they render on every game card — including live
-// ones, where the AI breakdown is hidden but you still want the team info.
-// `display: contents` lets the buttons sit directly in the parent's flex row
-// instead of forcing their own line — this and MatchupBreakdown's button
-// share one compact toolbar row rather than stacking as separate blocks.
-function TeamLinks({ game }) {
-  const lc = LEAGUE_COLORS[game.league];
-  const btn = (label) => (
-    <button key={label} onClick={() => NAV_VIEW_TEAM && NAV_VIEW_TEAM(game.league, label)}
-      title={`Learn about ${label}`} style={{
-      display: "inline-flex", alignItems: "center", gap: 5,
-      background: "transparent", color: lc, border: `1px solid ${lc}`, borderRadius: 14,
-      padding: "4px 10px 4px 6px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
-      maxWidth: 150,
-    }}>
-      <TeamLogo team={label} size={16} />
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-    </button>
-  );
-  return <div style={{ display: "contents" }}>{btn(game.away)}{btn(game.home)}</div>;
-}
 
 // On-demand AI matchup breakdown.
 function MatchupBreakdown({ game }) {
@@ -1997,9 +2044,9 @@ function MatchupBreakdown({ game }) {
 
   if (state === "idle") {
     return (
-      <button onClick={analyze} style={{
-        background: C.bg, color: lc, border: `1px solid ${C.line}`, borderRadius: 14,
-        padding: "5px 11px", fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+      <button onClick={e => { e.stopPropagation(); analyze(); }} style={{
+        height: 30, background: "transparent", color: lc, border: `1px solid ${C.line}`, borderRadius: 15,
+        padding: "0 12px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
       }}>🔍 Breakdown</button>
     );
   }
@@ -2007,7 +2054,7 @@ function MatchupBreakdown({ game }) {
   // Loading/done/error take the full row width, so they get their own line
   // below whatever else is in the shared button row.
   return (
-    <div style={{ flexBasis: "100%" }}>
+    <div style={{ flexBasis: "100%", order: 10 }}>
       {state === "loading" && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: C.inkDim, padding: "4px 0" }}>
           <span style={{ width: 13, height: 13, border: `2px solid ${C.line}`, borderTopColor: lc, borderRadius: "50%", animation: "spin 0.8s linear infinite", display: "inline-block" }} />
@@ -2111,13 +2158,13 @@ function GameCard({ game, alertOn, onAlert, compact }) {
 
         {hasScore ? (
           <div style={{ fontSize: 20, fontWeight: 900, color: C.ink, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <TeamTap league={game.league} team={game.away}>
               <TeamLogo team={game.away} size={22} />{game.awayAbbr || game.away} <span style={{ color: isLive ? C.red : C.ink }}>{game.score[game.awayAbbr]}</span>
-            </span>
+            </TeamTap>
             <span style={{ color: C.inkFaint, fontSize: 14 }}>–</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <TeamTap league={game.league} team={game.home}>
               <span style={{ color: isLive ? C.red : C.ink }}>{game.score[game.homeAbbr]}</span> {game.homeAbbr || game.home}<TeamLogo team={game.home} size={22} />
-            </span>
+            </TeamTap>
           </div>
         ) : isTennis && (isLive || isFinal) && tennisScore ? (
           <div style={{ marginBottom: 4 }}>
@@ -2136,15 +2183,15 @@ function GameCard({ game, alertOn, onAlert, compact }) {
           </div>
         ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <TeamTap league={game.league} team={game.away}>
               <TeamLogo team={game.away} size={24} />
               <span style={{ fontSize: 18, fontWeight: 800, color: C.ink }}>{game.away}</span>
-            </span>
+            </TeamTap>
             <span style={{ color: C.inkFaint, fontSize: 13, fontWeight: 400 }}>{game.atWord || "at"}</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <TeamTap league={game.league} team={game.home}>
               <TeamLogo team={game.home} size={24} />
               <span style={{ fontSize: 18, fontWeight: 800, color: C.ink }}>{game.home}</span>
-            </span>
+            </TeamTap>
           </div>
         )}
 
@@ -2167,21 +2214,10 @@ function GameCard({ game, alertOn, onAlert, compact }) {
           return <p style={{ fontSize: 13, color: C.inkDim, lineHeight: 1.55, margin: "0 0 12px" }}>{blurb}</p>;
         })()}
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", margin: "0 0 10px" }}>
-          <MatchupBreakdown game={game} />
-          <TeamLinks game={game} />
-        </div>
-
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <WatchOptions game={game} color={lc} />
-          <button onClick={() => onAlert(game.id)} style={{
-            display: "inline-flex", alignItems: "center", gap: 5,
-            background: alertOn ? C.redSoft : C.surface,
-            color: alertOn ? C.red : C.inkDim,
-            border: `1px solid ${alertOn ? C.red : C.line}`,
-            padding: "7px 12px", borderRadius: 6, cursor: "pointer",
-            fontSize: 12, fontWeight: 600, fontFamily: "inherit",
-          }}>{alertOn ? "🔔 Alert set" : "🔕 Alert me"}</button>
+          <MatchupBreakdown game={game} />
+          <span style={{ marginLeft: "auto" }}><AlertBell on={alertOn} onClick={() => onAlert(game.id)} /></span>
         </div>
         {expanded && (
           <button onClick={e => { e.stopPropagation(); setExpanded(false); }} style={{
@@ -2225,17 +2261,11 @@ function CalGameCard({ e, aid, alerts, onAlert }) {
         <div style={{ fontSize: 17, fontWeight: 800, color: C.ink, marginBottom: 6 }}>{e.title}</div>
       )}
 
-      {e.note && <p style={{ fontSize: 13, color: C.inkDim, lineHeight: 1.55, margin: "0 0 12px" }}>{e.note}</p>}
+      {e.note && !(e.fromApi && e.note === e.tagline) && <p style={{ fontSize: 13, color: C.inkDim, lineHeight: 1.55, margin: "0 0 12px" }}>{e.note}</p>}
 
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <WatchOptions game={e} color={lc} />
-        <button onClick={() => onAlert(aid)} style={{
-          display: "inline-flex", alignItems: "center", gap: 5,
-          background: alerts.includes(aid) ? C.redSoft : C.surface,
-          color: alerts.includes(aid) ? C.red : C.inkDim,
-          border: `1px solid ${alerts.includes(aid) ? C.red : C.line}`,
-          padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 12, fontWeight: 600, fontFamily: "inherit",
-        }}>{alerts.includes(aid) ? "🔔 Alert set" : "🔕 Alert me"}</button>
+        <span style={{ marginLeft: "auto" }}><AlertBell on={alerts.includes(aid)} onClick={() => onAlert(aid)} /></span>
       </div>
     </div>
   );
@@ -2280,7 +2310,6 @@ function CalendarTab({ alerts, onAlert }) {
   const [cursorMonth, setCursorMonth] = useState(() => today.slice(0, 7)); // "YYYY-MM", for month navigation
   const [selected, setSelected] = useState(today);
   const [calFilters, setCalFilters] = useState({ sport: "ALL", team: "ALL", city: "ALL" });
-  const [showCalTeamGrid, setShowCalTeamGrid] = useState(false);
 
   const [cy, cm] = cursorMonth.split("-").map(Number);
   const monthDays = (() => {
@@ -2302,20 +2331,8 @@ function CalendarTab({ alerts, onAlert }) {
   const { liveEvents, status: liveStatus, counts } = useLiveSchedule();
   const eventsFor = k => mergeDayEvents(k, liveEvents);
 
-  // Teams playing this month in the selected sport — feeds the team filter row
-  const teamsForSport = (() => {
-    if (calFilters.sport === "ALL") return [];
-    const names = new Set();
-    monthDays.forEach(k => {
-      if (!k) return;
-      eventsFor(k).forEach(e => {
-        if (e.league !== calFilters.sport) return;
-        if (e.home) names.add(e.home);
-        if (e.away) names.add(e.away);
-      });
-    });
-    return [...names].sort();
-  })();
+  // Everything on the visible month — feeds the dropdowns' teams and counts.
+  const monthGames = monthDays.flatMap(k => (k ? eventsFor(k) : []));
 
   const dayEvents = filterEvents(selected ? eventsFor(selected) : []);
   const selDayNum = selected ? dayNum(selected) : null;
@@ -2337,71 +2354,7 @@ function CalendarTab({ alerts, onAlert }) {
           Live schedule connected
         </div>
       )}
-      {/* Sport filter pills — in-season sports first */}
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 10, paddingBottom: 2 }}>
-        {["ALL", ...sortLeaguesByPriority(["WNBA", "NBA", "MLB", "CFB", "WVB", "FIBA", "USO", "NFL", "EPL", "NHL", "MLS"])].map(lg => (
-          <button key={lg} onClick={() => { setCalFilters({ sport: lg, team: "ALL", city: "ALL" }); setShowCalTeamGrid(lg !== "ALL"); }} style={{
-            flexShrink: 0, padding: "6px 13px", borderRadius: 16, cursor: "pointer",
-            background: calFilters.sport === lg ? (LEAGUE_COLORS[lg] || C.red) : C.surface,
-            color: calFilters.sport === lg ? "#fff" : C.inkDim, fontSize: 12, fontWeight: 700,
-            border: `1px solid ${calFilters.sport === lg ? (LEAGUE_COLORS[lg] || C.red) : C.line}`,
-            fontFamily: "inherit",
-          }}>{lg === "ALL" ? "All Sports" : `${SPORT_EMOJI[lg]} ${leagueLabel(lg)}`}</button>
-        ))}
-      </div>
-
-      {/* City filter — always-visible top-level row */}
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 14, paddingBottom: 2 }}>
-        <span style={{ fontSize: 10, fontWeight: 800, color: C.inkFaint, letterSpacing: "0.1em", flexShrink: 0, alignSelf: "center", marginRight: 2 }}>CITY</span>
-        {["ALL", ...CITIES].map(c => (
-          <button key={c} onClick={() => setCalFilters(f => ({ ...f, city: c }))} style={{
-            flexShrink: 0, padding: "5px 11px", borderRadius: 12, cursor: "pointer",
-            background: calFilters.city === c ? "#1F7A4D" : C.surface,
-            color: calFilters.city === c ? "#fff" : C.inkDim, fontSize: 11, fontWeight: 600,
-            border: `1px solid ${calFilters.city === c ? "#1F7A4D" : C.line}`,
-            fontFamily: "inherit",
-          }}>{c === "ALL" ? "Any" : c}</button>
-        ))}
-      </div>
-
-      {/* Team filter — All Teams + selected + browse grid, opens immediately once a sport is picked */}
-      {teamsForSport.length > 0 && (
-        <div style={{ marginBottom: 14 }}>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: showCalTeamGrid ? 10 : 0 }}>
-            <button onClick={() => { setCalFilters(f => ({ ...f, team: "ALL" })); setShowCalTeamGrid(false); }} style={{
-              padding: "6px 12px", borderRadius: 16, cursor: "pointer", fontSize: 12, fontWeight: 600, fontFamily: "inherit",
-              background: calFilters.team === "ALL" ? (LEAGUE_COLORS[calFilters.sport] || C.ink) + "18" : "transparent",
-              color: calFilters.team === "ALL" ? (LEAGUE_COLORS[calFilters.sport] || C.ink) : C.inkFaint,
-              border: `1px solid ${calFilters.team === "ALL" ? (LEAGUE_COLORS[calFilters.sport] || C.ink) : C.line}`,
-            }}>All Teams</button>
-            {calFilters.team !== "ALL" && (
-              <span style={{
-                display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: 16,
-                background: (LEAGUE_COLORS[calFilters.sport] || C.ink) + "18", color: LEAGUE_COLORS[calFilters.sport] || C.ink,
-                fontSize: 12, fontWeight: 700, border: `1px solid ${LEAGUE_COLORS[calFilters.sport] || C.ink}`,
-              }}><TeamLogo team={calFilters.team} size={14} />{calFilters.team}</span>
-            )}
-            <button onClick={() => setShowCalTeamGrid(v => !v)} style={{
-              display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: 16, cursor: "pointer",
-              background: "transparent", color: C.inkDim, fontSize: 12, fontWeight: 700, fontFamily: "inherit", border: `1px solid ${C.line}`,
-            }}>⊞ {showCalTeamGrid ? "Hide teams" : "Browse teams"}</button>
-          </div>
-          {showCalTeamGrid && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
-              {teamsForSport.map(t => (
-                <button key={t} onClick={() => { setCalFilters(f => ({ ...f, team: t })); setShowCalTeamGrid(false); }} style={{
-                  display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", cursor: "pointer",
-                  background: C.surface, border: `1px solid ${calFilters.team === t ? (LEAGUE_COLORS[calFilters.sport] || C.ink) : C.line}`,
-                  borderRadius: 10, fontFamily: "inherit", textAlign: "left",
-                }}>
-                  <TeamLogo team={t} size={22} />
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      <FilterBar filters={calFilters} setFilters={setCalFilters} games={monthGames} />
 
       {/* view switch */}
       <div style={{ display: "flex", gap: 4, marginBottom: 18, background: C.lineSoft, borderRadius: 9, padding: 4 }}>
@@ -2602,15 +2555,7 @@ function CalendarTab({ alerts, onAlert }) {
         })()}
       </div>
 
-      {/* legend */}
-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 20, padding: "14px 16px", background: C.surface, borderRadius: 10, border: `1px solid ${C.line}` }}>
-        {VERDICT_TIERS.map(t => (
-          <div key={t} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ width: 8, height: 8, borderRadius: "50%", background: VERDICT[t].dot }} />
-            <span style={{ fontSize: 11, color: C.inkDim, fontWeight: 600 }}>{VERDICT[t].short}</span>
-          </div>
-        ))}
-      </div>
+      <RatingKey />
     </div>
   );
 }
@@ -3888,16 +3833,7 @@ function NewsTab() {
       <p style={{ fontSize: 13, color: C.inkDim, lineHeight: 1.55, marginBottom: 14 }}>
         Headlines, injuries, and storylines — pulled live from ESPN. Tap any story to read the full article.
       </p>
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 18, paddingBottom: 4 }}>
-        {leagues.map(lg => (
-          <button key={lg} onClick={() => setLeague(lg)} style={{
-            flexShrink: 0, padding: "8px 16px", borderRadius: 20, cursor: "pointer",
-            background: league === lg ? LEAGUE_COLORS[lg] : C.surface,
-            color: league === lg ? "#fff" : C.inkDim, fontSize: 13, fontWeight: 700, fontFamily: "inherit",
-            border: `1px solid ${league === lg ? LEAGUE_COLORS[lg] : C.line}`,
-          }}>{SPORT_EMOJI[lg]} {leagueLabel(lg)}</button>
-        ))}
-      </div>
+      <LeagueDropdown leagues={leagues} value={league} onChange={setLeague} />
 
       {articles === null ? (
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.inkDim, padding: "10px 2px" }}>
@@ -4015,17 +3951,7 @@ function EventsTab() {
         ))}
       </div>
 
-      {/* League filter */}
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 16, paddingBottom: 2 }}>
-        {["ALL", ...leaguesPresent].map(lg => (
-          <button key={lg} onClick={() => setFilter(lg)} style={{
-            flexShrink: 0, padding: "6px 13px", borderRadius: 16, cursor: "pointer",
-            background: filter === lg ? (LEAGUE_COLORS[lg] || C.ink) : "transparent",
-            color: filter === lg ? "#fff" : C.inkFaint, fontSize: 12, fontWeight: 700, fontFamily: "inherit",
-            border: `1px solid ${filter === lg ? (LEAGUE_COLORS[lg] || C.ink) : C.line}`,
-          }}>{lg === "ALL" ? "All" : `${SPORT_EMOJI[lg] || ""} ${leagueLabel(lg)}`}</button>
-        ))}
-      </div>
+      <LeagueDropdown leagues={leaguesPresent} value={filter} onChange={setFilter} allLabel="All sports" />
 
       {upcoming.length === 0 && (
         <div style={{ fontSize: 13, color: C.inkFaint, padding: "10px 2px" }}>No upcoming events for this filter.</div>
@@ -4134,7 +4060,7 @@ const STANDINGS_UPDATED = "July 15, 2026 · 9:00 AM CT";
 
 function StandingsTab() {
   const leagues = sortLeaguesByPriority(["WNBA", "NBA", "MLB", "NFL", "CFB", "WVB", "FIBA", "USO", "EPL", "MLS", "NHL"]);
-  const [view, setView] = useState("WNBA");
+  const [view, setView] = useState(leagues[0]); // open on whatever's furthest into its season
   const [tennisTour, setTennisTour] = useState("atp"); // ATP (men) / WTA (women) sub-toggle for US Open rankings
   const lc = LEAGUE_COLORS[view];
 
@@ -4449,21 +4375,7 @@ function StandingsTab() {
 
   return (
     <div>
-      {/* League picker — scrollable pill row */}
-      <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 20, paddingBottom: 4 }}>
-        {leagues.map(lg => (
-          <button key={lg} onClick={() => setView(lg)} style={{
-            flexShrink: 0, padding: "8px 16px", borderRadius: 20, cursor: "pointer",
-            background: view === lg ? LEAGUE_COLORS[lg] : C.surface,
-            color: view === lg ? "#fff" : C.inkDim,
-            fontSize: 13, fontWeight: 700, fontFamily: "inherit",
-            border: `1px solid ${view === lg ? LEAGUE_COLORS[lg] : C.line}`,
-            boxShadow: view === lg ? `0 2px 8px ${LEAGUE_COLORS[lg]}44` : "none",
-          }}>
-            {SPORT_EMOJI[lg]} {leagueLabel(lg)}
-          </button>
-        ))}
-      </div>
+      <LeagueDropdown leagues={leagues} value={view} onChange={setView} />
 
       {/* Updated-as-of notice */}
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12, fontSize: 11, color: C.inkFaint, fontWeight: 600 }}>
@@ -5076,7 +4988,6 @@ function PlayersTab({ target }) {
   const [teamsByLeague, setTeamsByLeague] = useState({}); // full team lists from the API
   const [teamRoster, setTeamRoster] = useState({ league: null, team: null, loading: false, players: [] });
   const [leagueStars, setLeagueStars] = useState({}); // AI-picked stars for leagues without curated data (e.g. EPL)
-  const [showTeamGrid, setShowTeamGrid] = useState(false); // expandable "browse all teams" picker
 
   // For a league with no curated stars, fetch a few notable players to feature.
   useEffect(() => {
@@ -5163,7 +5074,6 @@ function PlayersTab({ target }) {
   const drillInto = (lg) => {
     setOpenLeague(lg === openLeague ? null : lg);
     setTeamFilter("ALL");
-    setShowTeamGrid(false);
   };
 
   return (
@@ -5236,38 +5146,15 @@ function PlayersTab({ target }) {
 
             {isOpen && (
               <div style={{ padding: "14px 16px 18px" }}>
-                {/* Team filter — compact row + a "browse all" grid picker */}
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14, alignItems: "center" }}>
-                  <button onClick={() => { setTeamFilter("ALL"); setShowTeamGrid(false); }} style={{
-                    padding: "6px 12px", borderRadius: 16, cursor: "pointer", fontSize: 12, fontWeight: 600, fontFamily: "inherit",
-                    background: teamFilter === "ALL" ? lc + "18" : "transparent", color: teamFilter === "ALL" ? lc : C.inkFaint,
-                    border: `1px solid ${teamFilter === "ALL" ? lc : C.line}`,
-                  }}>All Teams</button>
-                  {teamFilter !== "ALL" && (
-                    <span style={{
-                      display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: 16,
-                      background: lc + "18", color: lc, fontSize: 12, fontWeight: 700, border: `1px solid ${lc}`,
-                    }}><TeamLogo team={teamFilter} size={14} />{teamFilter}</span>
-                  )}
-                  <button onClick={() => setShowTeamGrid(v => !v)} style={{
-                    display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: 16, cursor: "pointer",
-                    background: "transparent", color: C.inkDim, fontSize: 12, fontWeight: 700, fontFamily: "inherit", border: `1px solid ${C.line}`,
-                  }}>⊞ {showTeamGrid ? "Hide teams" : "Browse teams"}</button>
+                {/* Team picker — same dropdown style as the home filters */}
+                <div style={{ display: "flex", maxWidth: 360, marginBottom: 16 }}>
+                  <FilterDropdown label="TEAM" value={teamFilter} accent={lc} minWidth={260} onChange={setTeamFilter}
+                    options={[
+                      { value: "ALL", label: "All teams", icon: <span style={{ fontSize: 17, lineHeight: 1 }}>👥</span> },
+                      ...(apiTeams && apiTeams.length ? apiTeams.map(t => t.name) : allTeams)
+                        .map(n => ({ value: n, label: n, icon: <TeamLogo team={n} size={24} /> })),
+                    ]} />
                 </div>
-
-                {showTeamGrid && (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))", gap: 8, marginBottom: 16 }}>
-                    {(apiTeams && apiTeams.length ? apiTeams : allTeams.map(n => ({ id: n, name: n }))).map(t => (
-                      <button key={t.id || t.name} onClick={() => { setTeamFilter(t.name); setShowTeamGrid(false); }} style={{
-                        display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", cursor: "pointer",
-                        background: C.surface, border: `1px solid ${C.line}`, borderRadius: 10, fontFamily: "inherit", textAlign: "left",
-                      }}>
-                        <TeamLogo team={t.name} size={22} />
-                        <span style={{ fontSize: 12.5, fontWeight: 700, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
 
                 {/* Leagues with no curated stars (e.g. EPL) → AI-picked stars + browse teams */}
                 {teamFilter === "ALL" && data.stars.length === 0 && (leagueStars[lg] && leagueStars[lg].length > 0) && (
@@ -6011,29 +5898,7 @@ export default function App() {
               </div>
             )}
 
-            {/* Verdict legend — explains the color-coded rating system */}
-            <div style={{
-              marginTop: 28, padding: "14px 16px", background: C.surface,
-              border: `1px solid ${C.line}`, borderRadius: 10,
-            }}>
-              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", color: C.inkFaint, marginBottom: 10 }}>
-                HOW WE RATE GAMES
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-                {VERDICT_TIERS.map(tier => {
-                  const v = VERDICT[tier];
-                  return (
-                    <div key={tier} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ width: 10, height: 10, borderRadius: 2, background: v.dot, flexShrink: 0 }} />
-                      <span style={{ fontSize: 11, fontWeight: 700, color: C.inkMid }}>{v.short}</span>
-                    </div>
-                  );
-                })}
-              </div>
-              <div style={{ fontSize: 11, color: C.inkFaint, lineHeight: 1.5, marginTop: 8 }}>
-                Based on team records, rankings, TV placement, betting lines, and playoff stakes.
-              </div>
-            </div>
+            <RatingKey />
 
             <InstallPrompt compact />
           </>
