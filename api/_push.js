@@ -129,10 +129,11 @@ export async function sendPush(wp, sub, payload, supabaseUrl, supabaseKey) {
 // title-game action, with copy that says what the game is FOR ("Game 6 · Yankees
 // can clinch the World Series") instead of just who's playing.
 
-const BIG_EMOJI = { WNBA: '🏀', NBA: '🏀', MLB: '⚾', NFL: '🏈', CFB: '🏈', NHL: '🏒', MLS: '⚽', EPL: '⚽', WC: '⚽', WVB: '🏐' };
+const BIG_EMOJI = { WNBA: '🏀', NBA: '🏀', MLB: '⚾', NFL: '🏈', CFB: '🏈', NHL: '🏒', MLS: '⚽', EPL: '⚽', WC: '⚽', WVB: '🏐', WCBB: '🏀' };
 const BIG_PATHS = {
   NFL: 'football/nfl', CFB: 'football/college-football', NBA: 'basketball/nba', WNBA: 'basketball/wnba',
   MLB: 'baseball/mlb', NHL: 'hockey/nhl', MLS: 'soccer/usa.1', WVB: 'volleyball/womens-college-volleyball',
+  WCBB: 'basketball/womens-college-basketball',
 };
 export const BIG_LEAGUES = Object.keys(BIG_PATHS);
 // Title games — anything that crowns a champion. Matched against ESPN's note headline.
@@ -167,8 +168,9 @@ function stakesFor(comp, H, A, isFootball) {
 function stageName(league, headline) {
   const stage = (headline || `${league} Playoffs`)
     .replace(/NCAA Women's Volleyball Championship/i, 'NCAA Volleyball')
+    .replace(/NCAA Women's Basketball Championship/i, 'March Madness')
     .replace(/\s+-\s+/g, ' · ');
-  const selfNamed = stage.includes(league) || TITLE_RE.test(stage) || /\b(AFC|NFC|CFP)\b|volleyball/i.test(stage);
+  const selfNamed = stage.includes(league) || TITLE_RE.test(stage) || /\b(AFC|NFC|CFP)\b|volleyball|march madness/i.test(stage);
   return selfNamed ? stage : `${league} ${stage}`;
 }
 
@@ -210,6 +212,8 @@ async function fetchLeagueBig(league, path, startKey, endKey) {
     if (!post && !BIG_REGULAR_RE.test(headline)) continue;
     // College bowl season is ~40 games; only the playoff itself is alert-worthy.
     if (league === 'CFB' && !/playoff|cfp|national championship/i.test(headline)) continue;
+    // Women's hoops: March Madness only (not the WNIT or other postseason events).
+    if (league === 'WCBB' && !/ncaa women's (basketball )?championship|final four/i.test(headline)) continue;
     const st = (ev.status && ev.status.type) || {};
     if (st.state === 'post') continue;
     const cs = comp.competitors || [];
@@ -223,7 +227,7 @@ async function fetchLeagueBig(league, path, startKey, endKey) {
     let network = '';
     for (const b of (comp.broadcasts || [])) { if (Array.isArray(b.names) && b.names[0]) { network = b.names[0]; break; } }
     // Single knockout games, like football: MLS past round one, in-season cup knockouts.
-    const knockout = isFootball || league === 'WVB' || (league === 'MLS' && !/round one/i.test(headline)) || /cup - (semi|quarter|champ)/i.test(headline);
+    const knockout = isFootball || league === 'WVB' || league === 'WCBB' || (league === 'MLS' && !/round one/i.test(headline)) || /cup - (semi|quarter|champ)/i.test(headline);
     const { series, stakes, hot } = stakesFor(comp, H, A, knockout);
     const title = TITLE_RE.test(headline);
     out.push({

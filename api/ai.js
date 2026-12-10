@@ -10,7 +10,7 @@ export const config = { maxDuration: 30 };
 
 const SB_URL = () => process.env.SUPABASE_URL;
 const SB_KEY = () => process.env.SUPABASE_ANON_KEY;
-const LEAGUE_PATH = { WNBA: 'basketball/wnba', NBA: 'basketball/nba', MLB: 'baseball/mlb', NFL: 'football/nfl', NHL: 'hockey/nhl', EPL: 'soccer/eng.1', CFB: 'football/college-football', WVB: 'volleyball/womens-college-volleyball', FIBA: 'basketball/fiba', USO: 'tennis/atp' };
+const LEAGUE_PATH = { WNBA: 'basketball/wnba', NBA: 'basketball/nba', MLB: 'baseball/mlb', NFL: 'football/nfl', NHL: 'hockey/nhl', EPL: 'soccer/eng.1', CFB: 'football/college-football', WVB: 'volleyball/womens-college-volleyball', FIBA: 'basketball/fiba', USO: 'tennis/atp', WCBB: 'basketball/womens-college-basketball' };
 
 async function cacheGet(key) {
   if (!SB_URL() || !SB_KEY()) return null;
@@ -185,7 +185,7 @@ Return 18-28 items. Only real, scheduled or clearly recurring events. Earliest f
 const LEAGUE_NAME = {
   EPL: 'English Premier League', MLS: 'Major League Soccer (MLS)', WC: "international soccer (men's and women's World Cup)",
   CFB: 'college football (NCAA FBS)', WVB: "NCAA women's college volleyball", FIBA: "women's international basketball (FIBA)",
-  USO: 'professional tennis (ATP and WTA tours)',
+  USO: 'professional tennis (ATP and WTA tours)', WCBB: "NCAA women's college basketball",
 };
 
 async function doLeagueStars(q) {

@@ -12,6 +12,7 @@ const LEAGUE_PATH = {
   CFB: 'football/college-football',
   WVB: 'volleyball/womens-college-volleyball',
   FIBA: 'basketball/fiba', // ESPN's slug for the FIBA Women's World Cup
+  WCBB: 'basketball/womens-college-basketball',
 };
 
 function ctParts(iso) {

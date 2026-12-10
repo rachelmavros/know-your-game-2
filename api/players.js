@@ -8,12 +8,12 @@ const LEAGUE_PATH = {
   MLB: 'baseball/mlb', NFL: 'football/nfl', NHL: 'hockey/nhl',
   EPL: 'soccer/eng.1', MLS: 'soccer/usa.1', WC: 'soccer/fifa.world',
   CFB: 'football/college-football', WVB: 'volleyball/womens-college-volleyball',
-  FIBA: 'basketball/fiba',
+  FIBA: 'basketball/fiba', WCBB: 'basketball/womens-college-basketball',
 };
 // College sports list hundreds of schools (the teams endpoint ignores division
 // filters), so for those the team list is the current Top 25 poll.
 const TEAM_QUERY = {};
-const RANKED_ONLY = new Set(['CFB', 'WVB']);
+const RANKED_ONLY = new Set(['CFB', 'WVB', 'WCBB']);
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 's-maxage=86400, stale-while-revalidate=172800'); // teams/rosters change slowly

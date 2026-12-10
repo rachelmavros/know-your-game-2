@@ -381,7 +381,7 @@ function useLiveSchedule() {
         { lg: "EPL",  back: 3, fwd: 21, blurb: "Premier League",         atWord: "vs" },
         { lg: "CFB",  back: 2, fwd: 14, blurb: "College Football",       atWord: "at" },
         { lg: "WVB",  back: 2, fwd: 14, blurb: "College Volleyball",     atWord: "vs" },
-        { lg: "FIBA", back: 3, fwd: 14, blurb: "FIBA Women's World Cup", atWord: "vs" },
+        { lg: "WCBB", back: 2, fwd: 14, blurb: "Women's College Basketball", atWord: "at" },
         { lg: "USO",  back: 2, fwd: 14, blurb: "US Open",                atWord: "vs" },
         { lg: "NFL",  back: 2, fwd: 14, blurb: "NFL",                    atWord: "at" },
         { lg: "NBA",  back: 2, fwd: 14, blurb: "NBA",                    atWord: "at" },
@@ -517,20 +517,21 @@ const LEAGUE_COLORS = {
   EPL:  "#3D195B",   // Premier League purple
   CFB:  "#8C1D40",   // college football maroon
   WVB:  "#0F766E",   // women's college volleyball teal-green
+  WCBB: "#B5197A",   // women's college basketball magenta
   FIBA: "#F77F00",   // FIBA orange
   USO:  "#1B4D3E",   // US Open (tennis) hunter green
 };
-const LEAGUE_SPORT = { WNBA:"Basketball", NBA:"Basketball", MLB:"Baseball", NFL:"Football", NHL:"Hockey", MLS:"Soccer", WC:"Soccer · World Cup", EPL:"Soccer · Premier League", CFB:"Football · College", WVB:"Volleyball · College", FIBA:"Basketball · FIBA Women's World Cup", USO:"Tennis · US Open" };
+const LEAGUE_SPORT = { WCBB:"Basketball · Women's College", WNBA:"Basketball", NBA:"Basketball", MLB:"Baseball", NFL:"Football", NHL:"Hockey", MLS:"Soccer", WC:"Soccer · World Cup", EPL:"Soccer · Premier League", CFB:"Football · College", WVB:"Volleyball · College", FIBA:"Basketball · FIBA Women's World Cup", USO:"Tennis · US Open" };
 // Full names for headers/menus where the abbreviation alone isn't obvious.
 // Full names for anywhere the bare acronym isn't obvious to a non-fan (used on
 // pill/tab labels). WNBA/NBA/MLB/NFL/NHL/EPL/MLS are common enough to leave as
 // acronyms; kept short enough to fit a scrollable pill, with the fuller
 // "Women's College Volleyball" / "FIBA Women's World Cup" spelled out wherever
 // there's room (Standings header, Sports 101, blurbs).
-const LEAGUE_LABEL = { CFB: "College Football", WVB: "College Volleyball", FIBA: "Women's World Cup", USO: "US Open", EPL: "Premier League", WC: "World Cup" };
+const LEAGUE_LABEL = { CFB: "College Football", WVB: "College Volleyball", WCBB: "Women's College Basketball", FIBA: "FIBA Women's World Cup", USO: "US Open", EPL: "Premier League", WC: "World Cup" };
 const leagueLabel = lg => LEAGUE_LABEL[lg] || lg;
 // Every sport the app covers — every tab offers all of them (ordered by season).
-const ALL_LEAGUES = ["WNBA", "NBA", "MLB", "NFL", "NHL", "MLS", "EPL", "WC", "CFB", "WVB", "FIBA", "USO"];
+const ALL_LEAGUES = ["WNBA", "NBA", "MLB", "NFL", "NHL", "MLS", "EPL", "WC", "CFB", "WCBB", "WVB", "USO"];
 
 // The verdict scale. `bg`/`text` style the badge; `dot` is the swatch used in
 // the legend — they MUST stay in sync so the key actually explains the badges.
@@ -762,6 +763,16 @@ const CAL_EVENTS = {
    date wherever the real schedule isn't pinned down yet, so we never show more
    precision than we actually have. */
 const SEASON_CONTEXT = {
+  WCBB: {
+    start: "2026-11-03", detail: "Non-conference games give way to conference play in January. Everything builds to March Madness — the 68-team NCAA Tournament.",
+    milestones: [
+      { date: "2026-11-03", label: "Season tips off", when: "Early November", phase: "Non-conference play" },
+      { date: "2027-01-01", label: "Conference play", when: "January", phase: "Conference play" },
+      { date: "2027-03-14", label: "Selection Sunday", when: "Mid-March" },
+      { date: "2027-03-19", label: "March Madness", when: "Mid-March", phase: "NCAA Tournament" },
+      { date: "2027-04-02", label: "Final Four", when: "Early April", phase: "Final Four" },
+    ],
+  },
   WNBA: {
     start: "2026-05-15", detail: "The 44-game regular season is in its final stretch — playoff seeding is being decided right now. The top 8 teams advance.",
     milestones: [
@@ -909,7 +920,7 @@ function sortLeaguesByPriority(list) {
 }
 
 // Sport emoji per league — used on headlines everywhere
-const SPORT_EMOJI = { WNBA: "🏀", NBA: "🏀", MLB: "⚾", NFL: "🏈", NHL: "🏒", MLS: "⚽", WC: "⚽", EPL: "⚽", CFB: "🏈", WVB: "🏐", FIBA: "🏀", USO: "🎾" };
+const SPORT_EMOJI = { WCBB: "🏀", WNBA: "🏀", NBA: "🏀", MLB: "⚾", NFL: "🏈", NHL: "🏒", MLS: "⚽", WC: "⚽", EPL: "⚽", CFB: "🏈", WVB: "🏐", FIBA: "🏀", USO: "🎾" };
 
 // Team color accents for logo badges (monogram discs). Keyed by full team name.
 const TEAM_COLORS = {
@@ -1040,6 +1051,11 @@ const STANDINGS = {
   // College sports have 350-400 teams across divisions, so a win-loss table
   // means nothing to a casual fan. The AP Top 25 poll is what people actually
   // follow and talk about, so that's the "standings" we show.
+  WCBB: {
+    emoji: "🏀", label: "Women's College Basketball AP Top 25",
+    blurb: "Sportswriters vote every week on the 25 best teams. The poll shapes March Madness seeding — the top teams get the easiest path to the Final Four.",
+    cols: [], playoffCut: 16, isPoll: true,
+  },
   CFB: {
     emoji: "🏈", label: "College Football AP Top 25",
     blurb: "Sportswriters vote every week on the 25 best teams in the country. Moving up the poll matters — the top teams play for the national championship in January.",
@@ -1147,8 +1163,8 @@ const STANDINGS = {
   },
   WC: {
     emoji: "⚽", label: "FIFA World Cup", status: "Between tournaments",
-    blurb: "The men's World Cup in the US, Canada and Mexico wrapped up in July 2026. Next up is the Women's World Cup in Brazil in summer 2027.",
-    next: "🏆 Women's World Cup · Brazil · June 2027",
+    blurb: "The men's World Cup in the US, Canada and Mexico wrapped up in July 2026. The next one is in 2030, hosted by Spain, Portugal and Morocco.",
+    next: "🏆 Next World Cup · Summer 2030",
     knockout: [
       { round: "Semifinals", games: ["Spain 2–0 France", "Argentina 2–1 England"] },
       { round: "Quarterfinals", games: ["Spain 2–1 Belgium", "France 2–0 Morocco", "Argentina 3–1 Switzerland (extra time)", "England 2–1 Norway (extra time)"] },
@@ -1885,7 +1901,7 @@ function FilterBar({ filters, setFilters, games = [] }) {
   const countBy = (list, keyFn) => list.reduce((m, g) => { keyFn(g).forEach(k => { if (k) m[k] = (m[k] || 0) + 1; }); return m; }, {});
 
   const sportCounts = countBy(games, g => [g.league]);
-  const sports = sortLeaguesByPriority(Object.keys(LEAGUE_COLORS))
+  const sports = sortLeaguesByPriority(ALL_LEAGUES)
     .sort((a, b) => (sportCounts[b] ? 1 : 0) - (sportCounts[a] ? 1 : 0)); // playing today first
   const emoji = lg => <span style={{ fontSize: 17, lineHeight: 1 }}>{SPORT_EMOJI[lg] || "🏟️"}</span>;
   const sportOpts = [
@@ -2939,7 +2955,7 @@ function PushCard({ prefs, stars }) {
 }
 
 // Leagues the playoff/finals alerts can cover (matches BIG_LEAGUES in api/_push.js).
-const BIG_ALERT_LEAGUES = ["NFL", "NBA", "WNBA", "MLB", "NHL", "CFB", "WVB", "MLS"];
+const BIG_ALERT_LEAGUES = ["NFL", "NBA", "WNBA", "MLB", "NHL", "CFB", "WCBB", "WVB", "MLS"];
 
 function AlertsTab({ prefs, onPrefChange, gameAlerts, calAlerts, stars }) {
   const rows = [
@@ -3102,7 +3118,7 @@ function EditTab({ stars, onToggleLeague, onToggleTeam }) {
               <div style={{ padding: "0 16px 16px", borderTop: `1px solid ${C.lineSoft}`, paddingTop: 12, display: "flex", flexWrap: "wrap", gap: 7 }}>
                 {id === "USO" && <span style={{ fontSize: 12.5, color: C.inkDim }}>Tennis is players, not teams — follow the US Open as a whole with "Follow all".</span>}
                 {id !== "USO" && !teamList.length && <span style={{ fontSize: 12.5, color: C.inkFaint }}>Loading teams…</span>}
-                {(id === "CFB" || id === "WVB") && teamList.length > 0 && <div style={{ flexBasis: "100%", fontSize: 11.5, color: C.inkFaint }}>This week's Top 25:</div>}
+                {(id === "CFB" || id === "WVB" || id === "WCBB") && teamList.length > 0 && <div style={{ flexBasis: "100%", fontSize: 11.5, color: C.inkFaint }}>This week's Top 25:</div>}
                 {teamList.map(team => {
                   const following = (stars.teams||[]).some(t => t.name === team && t.league === id);
                   return (
@@ -3458,17 +3474,16 @@ const SPORT_101 = [
     ],
   },
   {
-    league: "FIBA",
-    headline: "FIBA Women's World Cup — countries, not clubs",
-    season: "Sept 4–14 · two weeks",
-    progress: "Tournament in progress",
+    league: "WCBB",
+    headline: "Women's college basketball — where March Madness lives",
+    season: "November → early April",
+    progress: "Regular season",
     sections: [
-      { h: "What this is", b: "It's the world championship of women's basketball, played between national teams (USA, Australia, France, Spain, and so on) rather than pro clubs. 'FIBA' is just the sport's international governing body — think of it like the World Cup, but for basketball, held every four years." },
-      { h: "How the group stage works", b: "16 countries are split into four groups of four (Groups A, B, C, D). Within each group, every team plays the other three once. Win-loss records sort each group, and the top teams from each group advance to the knockout rounds. Teams at the bottom are eliminated." },
-      { h: "Why point differential matters", b: "When teams finish with the same record, the tiebreaker is often 'point differential' — how much you won or lost your games by, added up. That's why a team might keep pushing even in a lopsided win: the margin can decide who advances." },
-      { h: "The knockout rounds", b: "Once groups finish, it becomes single-elimination: Quarterfinals → Semifinals → the Final. Lose once and you're done. There's also a bronze-medal game between the two semifinal losers, so three teams go home with medals (gold, silver, bronze)." },
-      { h: "How it differs from the WNBA", b: "Same sport, different flavor. International rules have a slightly shorter three-point line and 40-minute games (vs the WNBA's 40 too, but quarters differ slightly). Many of the same stars you see in the WNBA play for their home countries here — so it's a chance to see them in a different jersey." },
-      { h: "Why casual fans love it", b: "National pride turns it into an event — flags, anthems, and the USA women's team carrying one of the longest winning streaks in all of sports. It's a rare, concentrated two weeks where every game means something." },
+      { h: "The basics", b: "Two teams of five, four 10-minute quarters. It's the same game as the WNBA with a few rule differences — and it's where future WNBA stars (Caitlin Clark, Paige Bueckers, JuJu Watkins) become household names." },
+      { h: "Rankings, not standings", b: "There are more than 350 teams, so nobody follows a full table. Instead, sportswriters vote every week on the AP Top 25. A number next to a team's name ('No. 3 Texas') is its ranking." },
+      { h: "Conference play", b: "Teams belong to conferences (the SEC, Big Ten, ACC, Big 12 and more). After non-conference games in November and December, they play their own conference from January on, then hold a conference tournament in early March." },
+      { h: "March Madness", b: "On Selection Sunday, a committee picks 68 teams and seeds them 1 to 16 in four regions. It's single elimination — lose once and you're out — over three weekends, down to the Final Four in early April. Upsets are the whole point." },
+      { h: "Why casual fans love it", b: "Every tournament game is win-or-go-home, the players are playing for their schools, and the stars are about to be the next WNBA draft class. Filling out a bracket makes every game matter to you." },
     ],
   },
   {
@@ -3820,8 +3835,10 @@ const BIG_EVENTS = [
     note: "Clubs can buy and sell players again for one month. Title contenders look for a final piece; teams fighting relegation spend to survive." },
   { dateKey: "2027-04-17", league: "NHL", title: "Stanley Cup Playoffs Begin", span: "Mid-April", where: "", tv: "ESPN / TNT",
     note: "Sixteen teams, four best-of-seven rounds, two months of overtime drama. Playoff hockey is the best time to start watching." },
-  { dateKey: "2027-06-24", league: "WC", title: "Women's World Cup Kicks Off", span: "June 24 – July 25", where: "Brazil", tv: "Fox",
-    note: "The first Women's World Cup in South America — 32 countries, a month of matches, and the USA chasing another star on its jersey." },
+  { dateKey: "2027-03-14", league: "WCBB", title: "Selection Sunday", span: "Mid-March", where: "", tv: "ESPN",
+    note: "The 68-team March Madness bracket is revealed. Print one out — filling in a bracket is half the fun, even if you've never watched a game." },
+  { dateKey: "2027-04-02", league: "WCBB", title: "Women's Final Four", span: "Early April", where: "", tv: "ESPN / ABC",
+    note: "Four teams left from March Madness: semifinals Friday, the national championship on Sunday. Women's title games now outdraw the men's in some years." },
   { dateKey: "2027-08-30", league: "USO", title: "US Open Begins", span: "Late August – mid-September", where: "Flushing Meadows, New York", tv: "ESPN",
     note: "Tennis's last Grand Slam of the year — two weeks of night matches under the lights in Queens." },
 
@@ -4649,7 +4666,9 @@ function StandingsTab() {
         </>
       ) : (liveIsTable && s.isPoll) ? (
         renderPoll(liveData, s.playoffCut,
-          view === "CFB"
+          view === "WCBB"
+            ? "Voted on weekly by sportswriters. ▲▼ shows movement since last week. The top 16 host the first two rounds of the NCAA Tournament."
+            : view === "CFB"
             ? "Voted on weekly by sportswriters. ▲▼ shows movement since last week. The top 12 make the College Football Playoff."
             : view === "WVB"
               ? "Voted on weekly by coaches and writers. ▲▼ shows movement since last week. The top teams host NCAA Tournament matches in December."
