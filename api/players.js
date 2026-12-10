@@ -6,8 +6,14 @@
 const LEAGUE_PATH = {
   WNBA: 'basketball/wnba', NBA: 'basketball/nba',
   MLB: 'baseball/mlb', NFL: 'football/nfl', NHL: 'hockey/nhl',
-  EPL: 'soccer/eng.1',
+  EPL: 'soccer/eng.1', MLS: 'soccer/usa.1', WC: 'soccer/fifa.world',
+  CFB: 'football/college-football', WVB: 'volleyball/womens-college-volleyball',
+  FIBA: 'basketball/fiba',
 };
+// College sports list hundreds of schools (the teams endpoint ignores division
+// filters), so for those the team list is the current Top 25 poll.
+const TEAM_QUERY = {};
+const RANKED_ONLY = new Set(['CFB', 'WVB']);
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 's-maxage=86400, stale-while-revalidate=172800'); // teams/rosters change slowly
@@ -50,8 +56,21 @@ export default async function handler(req, res) {
       return res.status(200).json({ team: j.team && j.team.displayName, players, coach });
     }
 
+    if (RANKED_ONLY.has(league)) {
+      const rr = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/rankings`);
+      const rj = rr.ok ? await rr.json() : {};
+      const ranks = (((rj.rankings || [])[0]) || {}).ranks || [];
+      const teams = ranks.map(e => e.team || {}).filter(t => t.id).map(t => ({
+        id: t.id,
+        name: [t.location, t.name].filter(Boolean).join(' ') || t.nickname || '',
+        abbr: t.abbreviation || '',
+        logo: ((t.logos || [])[0] || {}).href || t.logo || '',
+      }));
+      return res.status(200).json({ teams });
+    }
+
     // Team list for the league.
-    const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/teams`);
+    const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/teams${TEAM_QUERY[league] || ''}`);
     if (!r.ok) return res.status(200).json({ teams: [], _status: r.status });
     const j = await r.json();
     const raw = (((j.sports || [])[0] || {}).leagues || [])[0];

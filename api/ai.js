@@ -181,13 +181,20 @@ Return 18-28 items. Only real, scheduled or clearly recurring events. Earliest f
   return { events: arr };
 }
 
+// Codes the model may not recognize on their own.
+const LEAGUE_NAME = {
+  EPL: 'English Premier League', MLS: 'Major League Soccer (MLS)', WC: "international soccer (men's and women's World Cup)",
+  CFB: 'college football (NCAA FBS)', WVB: "NCAA women's college volleyball", FIBA: "women's international basketball (FIBA)",
+  USO: 'professional tennis (ATP and WTA tours)',
+};
+
 async function doLeagueStars(q) {
   const league = String(q.league || '').toUpperCase();
   if (!league) return { ok: false };
   const key = `lstars:${league}`.toLowerCase();
   const c = await cacheGet(key);
   if (c && c.value && Array.isArray(c.value.stars)) return { ok: true, cached: true, stars: c.value.stars };
-  const prompt = `Name the 6 most notable, best-known ${league} players right now, for a casual fan. For each output: {"name":"Full Name","team":"team name","pos":"position","blurb":"one warm sentence on who they are and why they matter","facts":["short interesting fact","another short fact"]}. Use real, well-known information; do NOT invent specific stats or numbers. Output ONLY a raw JSON array, no markdown.`;
+  const prompt = `Name the 6 most notable, best-known ${LEAGUE_NAME[league] || league} players right now, for a casual fan. For each output: {"name":"Full Name","team":"team name","pos":"position","blurb":"one warm sentence on who they are and why they matter","facts":["short interesting fact","another short fact"]}. Use real, well-known information; do NOT invent specific stats or numbers. Output ONLY a raw JSON array, no markdown.`;
   const raw = await claude({ max_tokens: 1300, system: 'You output only a raw JSON array.', messages: [{ role: 'user', content: prompt }] });
   const arr = raw && grabJSON(raw, '[', ']');
   if (!Array.isArray(arr)) return { ok: false };

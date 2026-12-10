@@ -1,13 +1,13 @@
 import { fetchScoreboardRange } from './_espn.js';
 // api/refresh-standings.js — daily Vercel Cron. Pulls standings from ESPN's
-// free feed for WNBA (single league-wide table) and MLB / NBA / NFL (split by
-// conference/league). Caches to Supabase app_cache key='standings'. ESPN is a
+// free feed for WNBA (single league-wide table), MLB / NBA / NFL (split by
+// conference/league) and NHL / MLS (points tables by conference). Caches to Supabase app_cache key='standings'. ESPN is a
 // Node fetch (it blocks Vercel's edge egress). Off-season leagues return the
 // most recent completed season's final standings.
 
 export const config = { maxDuration: 30 };
 
-const ESPN = { WNBA: 'basketball/wnba', MLB: 'baseball/mlb', NBA: 'basketball/nba', NFL: 'football/nfl', EPL: 'soccer/eng.1' };
+const ESPN = { WNBA: 'basketball/wnba', MLB: 'baseball/mlb', NBA: 'basketball/nba', NFL: 'football/nfl', EPL: 'soccer/eng.1', NHL: 'hockey/nhl', MLS: 'soccer/usa.1' };
 
 function statVal(stats, names) {
   for (const n of names) {
@@ -29,6 +29,7 @@ function collectEntries(node, arr) {
         w: statVal(stats, ['wins']),
         l: statVal(stats, ['losses']),
         d: statVal(stats, ['ties']),
+        otl: statVal(stats, ['otLosses']),
         pts: statVal(stats, ['points']),
         played: statVal(stats, ['gamesPlayed']),
         div: node.name || '',
@@ -118,6 +119,23 @@ async function buildWnba() {
     for (const t of rows) all.push({ ...t, conf: c });
   }
   return rankRows(all);
+}
+
+// NHL / MLS: points tables split by conference (East/West). Hockey's record is
+// W-L-OTL and soccer's W-L-T, both stored as w/l/otl so the UI shows one shape.
+async function buildPointsGrouped(sport) {
+  const groups = await espnGrouped(ESPN[sport]);
+  if (!groups) return null;
+  const out = {};
+  for (const [confName, rows] of Object.entries(groups)) {
+    const key = /east/i.test(confName) ? 'East' : /west/i.test(confName) ? 'West' : confName;
+    const seen = new Set();
+    out[key] = rows
+      .filter(t => { if (!t.team || seen.has(t.team) || !Number.isFinite(t.pts)) return false; seen.add(t.team); return true; })
+      .sort((a, b) => b.pts - a.pts || (b.w - a.w))
+      .map((t, i) => ({ rank: i + 1, team: t.team, logo: t.logo || '', conf: '', w: t.w, l: t.l, otl: sport === 'NHL' ? t.otl : t.d, pts: t.pts, played: t.played }));
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 // Premier League: one table ranked by POINTS (3 for a win, 1 for a draw).
@@ -253,6 +271,8 @@ export default async function handler(req, res) {
   await tryBuild('nba', () => buildGrouped('NBA'));
   await tryBuild('nfl', () => buildGrouped('NFL'));
   await tryBuild('epl', buildEpl);
+  await tryBuild('nhl', () => buildPointsGrouped('NHL'));
+  await tryBuild('mls', () => buildPointsGrouped('MLS'));
   await tryBuild('cfb', () => buildRankings('football/college-football'));
   await tryBuild('wvb', () => buildRankings('volleyball/womens-college-volleyball'));
   await tryBuild('atp', () => buildTennisRankings('atp'));
@@ -266,11 +286,11 @@ export default async function handler(req, res) {
   counts.atp = (value.atp || []).length;
   counts.wta = (value.wta || []).length;
   counts.fiba = value.fiba ? Object.fromEntries(Object.entries(value.fiba).map(([g, r]) => [g, r.length])) : null;
-  for (const k of ['mlb', 'nba', 'nfl']) counts[k] = value[k] ? Object.fromEntries(Object.entries(value[k]).map(([c, r]) => [c, r.length])) : null;
+  for (const k of ['mlb', 'nba', 'nfl', 'nhl', 'mls']) counts[k] = value[k] ? Object.fromEntries(Object.entries(value[k]).map(([c, r]) => [c, r.length])) : null;
 
   if (debug) return res.status(200).json({ ok: true, debug: true, counts, value });
 
-  const anything = (value.wnba || []).length || value.mlb || value.nba || value.nfl
+  const anything = (value.wnba || []).length || value.mlb || value.nba || value.nfl || value.nhl || value.mls
     || (value.epl || []).length || (value.cfb || []).length || (value.wvb || []).length
     || (value.atp || []).length || (value.wta || []).length || (value.fiba && Object.keys(value.fiba).length);
   if (!anything) return res.status(200).json({ ok: false, error: 'No standings parsed', counts });

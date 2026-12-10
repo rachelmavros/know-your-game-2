@@ -527,8 +527,10 @@ const LEAGUE_SPORT = { WNBA:"Basketball", NBA:"Basketball", MLB:"Baseball", NFL:
 // acronyms; kept short enough to fit a scrollable pill, with the fuller
 // "Women's College Volleyball" / "FIBA Women's World Cup" spelled out wherever
 // there's room (Standings header, Sports 101, blurbs).
-const LEAGUE_LABEL = { CFB: "College Football", WVB: "College Volleyball", FIBA: "Women's World Cup", USO: "US Open", EPL: "Premier League" };
+const LEAGUE_LABEL = { CFB: "College Football", WVB: "College Volleyball", FIBA: "Women's World Cup", USO: "US Open", EPL: "Premier League", WC: "World Cup" };
 const leagueLabel = lg => LEAGUE_LABEL[lg] || lg;
+// Every sport the app covers — every tab offers all of them (ordered by season).
+const ALL_LEAGUES = ["WNBA", "NBA", "MLB", "NFL", "NHL", "MLS", "EPL", "WC", "CFB", "WVB", "FIBA", "USO"];
 
 // The verdict scale. `bg`/`text` style the badge; `dot` is the swatch used in
 // the legend — they MUST stay in sync so the key actually explains the badges.
@@ -1086,8 +1088,8 @@ const STANDINGS = {
     ],
   },
   NBA: {
-    emoji: "🏀", label: "NBA — Season Complete", bracket: true,
-    blurb: "The 2026 NBA season has ended. Here's the road to the title — each playoff series was best-of-7, first to 4 wins. Next season begins in October.",
+    emoji: "🏀", label: "NBA Standings", bracket: true,
+    blurb: "30 teams in two conferences. The top 6 in each conference go straight to the playoffs; 7 through 10 play a quick Play-In for the last two spots. Every playoff series is best-of-7.",
   },
   MLB: {
     emoji: "⚾", label: "MLB Standings", playoffCut: 6, splitLabel: true,
@@ -1112,18 +1114,18 @@ const STANDINGS = {
     ],
   },
   NFL: {
-    emoji: "🏈", label: "NFL", status: "Off-season",
-    blurb: "The NFL isn't playing yet. Preseason kicks off in August; the regular season opens September 10. Standings reset to 0–0 for all 32 teams when the season starts.",
-    next: "Regular season opener · September 10",
+    emoji: "🏈", label: "NFL Standings", status: "Standings update every morning",
+    blurb: "Seven teams per conference make the playoffs — the four division winners plus three wild cards. Only the No. 1 seed in each conference gets a first-round bye.",
+    next: "Pulled fresh from ESPN daily",
   },
   NHL: {
-    emoji: "🏒", label: "NHL", status: "Off-season",
-    blurb: "The NHL season just ended — the Stanley Cup was awarded in June. The next season begins in October, with training camps and preseason in September.",
-    next: "2026–27 season begins · October",
+    emoji: "🏒", label: "NHL Standings", status: "Standings update every morning",
+    blurb: "Sixteen teams make the playoffs, eight per conference. Teams get 2 points for a win and 1 for an overtime loss, so the table is ranked by points.",
+    next: "Pulled fresh from ESPN daily",
   },
   MLS: {
-    emoji: "⚽", label: "MLS Standings", playoffCut: 9, splitLabel: true, midSeason: true,
-    blurb: "MLS is mid-season. The top 9 teams in each conference make the playoffs. Shown here: the Eastern Conference race.",
+    emoji: "⚽", label: "MLS Standings", playoffCut: 9, splitLabel: true,
+    blurb: "Ranked by points in each conference (3 for a win, 1 for a tie). The top 9 in each conference make the MLS Cup Playoffs.",
     cols: ["PTS", "PLAYED"],
     rows: [
       { rank: 1, team: "Nashville SC",       conf: "E", pts: 33, played: 14 },
@@ -1144,9 +1146,9 @@ const STANDINGS = {
     ],
   },
   WC: {
-    emoji: "⚽", label: "World Cup — The Final Is Set", status: "Final",
-    blurb: "Only two teams are left. Spain and defending champions Argentina meet in the final this Sunday at MetLife Stadium — Spain chasing their first title since 2010, Messi's Argentina trying to become the first back-to-back champions since 1962.",
-    next: "🏆 Final: Spain vs Argentina · Sunday, July 19 · MetLife Stadium · Fox",
+    emoji: "⚽", label: "FIFA World Cup", status: "Between tournaments",
+    blurb: "The men's World Cup in the US, Canada and Mexico wrapped up in July 2026. Next up is the Women's World Cup in Brazil in summer 2027.",
+    next: "🏆 Women's World Cup · Brazil · June 2027",
     knockout: [
       { round: "Semifinals", games: ["Spain 2–0 France", "Argentina 2–1 England"] },
       { round: "Quarterfinals", games: ["Spain 2–1 Belgium", "France 2–0 Morocco", "Argentina 3–1 Switzerland (extra time)", "England 2–1 Norway (extra time)"] },
@@ -1233,6 +1235,7 @@ const WC_GROUPS = {
 
 // Players per league. Each league has a coach list, marquee "stars" (with deep info),
 // and a wider roster of role players shown after filtering by team.
+const NO_CURATED_PLAYERS = { stars: [], roster: [], coaches: [] };
 const PLAYERS = {
   EPL: { stars: [], roster: [], coaches: [] },
   WNBA: {
@@ -2936,7 +2939,7 @@ function PushCard({ prefs, stars }) {
 }
 
 // Leagues the playoff/finals alerts can cover (matches BIG_LEAGUES in api/_push.js).
-const BIG_ALERT_LEAGUES = ["NFL", "NBA", "WNBA", "MLB", "NHL", "CFB", "MLS"];
+const BIG_ALERT_LEAGUES = ["NFL", "NBA", "WNBA", "MLB", "NHL", "CFB", "WVB", "MLS"];
 
 function AlertsTab({ prefs, onPrefChange, gameAlerts, calAlerts, stars }) {
   const rows = [
@@ -3048,14 +3051,32 @@ function FeedTab({ stars, alerts, onAlert, onGoEdit }) {
 /* ─── EDIT ────────────────────────────────────────────────── */
 
 function EditTab({ stars, onToggleLeague, onToggleTeam }) {
-  const [open, setOpen] = useState("WNBA");
+  const leagues = sortLeaguesByPriority(ALL_LEAGUES);
+  const [open, setOpen] = useState(leagues[0]);
+  // Leagues without a built-in team list (EPL, college, World Cup…) load theirs
+  // from the same feed the Players tab uses, the first time they're opened.
+  const [apiTeams, setApiTeams] = useState({});
+  useEffect(() => {
+    if (!open || STAR_TEAMS[open] || apiTeams[open] || open === "USO") return;
+    let cancelled = false;
+    fetch(`/api/players?league=${encodeURIComponent(open)}`)
+      .then(r => r.json())
+      .then(j => {
+        if (cancelled || !Array.isArray(j.teams)) return;
+        registerLogos(j.teams.map(t => [t.name, t.logo]));
+        setApiTeams(m => ({ ...m, [open]: j.teams.map(t => t.name).sort() }));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [open, apiTeams]);
   return (
     <div>
       <p style={{ fontSize: 13, color: C.inkDim, lineHeight: 1.6, marginBottom: 18 }}>
         Follow leagues or specific teams. Your feed and alerts are built from these choices.
       </p>
-      {Object.keys(STAR_TEAMS).map(id => {
+      {leagues.map(id => {
         const lc = LEAGUE_COLORS[id];
+        const teamList = STAR_TEAMS[id] || apiTeams[id] || [];
         const allStarred = stars.leagues?.includes(id);
         const isOpen = open === id;
         const teamCount = (stars.teams||[]).filter(t => t.league === id).length;
@@ -3079,7 +3100,10 @@ function EditTab({ stars, onToggleLeague, onToggleTeam }) {
             </div>
             {isOpen && (
               <div style={{ padding: "0 16px 16px", borderTop: `1px solid ${C.lineSoft}`, paddingTop: 12, display: "flex", flexWrap: "wrap", gap: 7 }}>
-                {STAR_TEAMS[id].map(team => {
+                {id === "USO" && <span style={{ fontSize: 12.5, color: C.inkDim }}>Tennis is players, not teams — follow the US Open as a whole with "Follow all".</span>}
+                {id !== "USO" && !teamList.length && <span style={{ fontSize: 12.5, color: C.inkFaint }}>Loading teams…</span>}
+                {(id === "CFB" || id === "WVB") && teamList.length > 0 && <div style={{ flexBasis: "100%", fontSize: 11.5, color: C.inkFaint }}>This week's Top 25:</div>}
+                {teamList.map(team => {
                   const following = (stars.teams||[]).some(t => t.name === team && t.league === id);
                   return (
                     <button key={team} onClick={() => onToggleTeam(id, { name: team })} style={{
@@ -3534,6 +3558,32 @@ const SPORT_101 = [
       { h: "When it starts", b: "Preseason in August, regular season kicks off September 10. Set an alert for opening weekend." },
     ],
   },
+  {
+    league: "NHL",
+    headline: "The NHL — fast, physical, and the hardest trophy to win",
+    season: "October → June",
+    progress: "Regular season underway",
+    sections: [
+      { h: "The basics", b: "Two teams of six (five skaters plus a goalie) try to shoot a puck into the other team's net. Games are three 20-minute periods. Players switch out every 45 seconds or so because skating that hard is exhausting — those quick 'line changes' happen on the fly, mid-play." },
+      { h: "How the standings work", b: "Hockey uses points, not just wins: 2 points for a win, 1 for losing in overtime or a shootout, 0 for a regular loss. That's why records look like 23–4–3 (wins, losses, overtime losses). More points = higher in the table." },
+      { h: "Overtime and shootouts", b: "Tied after three periods? Regular-season games go to a 5-minute, 3-on-3 overtime — wide open and chaotic. Still tied, it's a shootout: one-on-one breakaways against the goalie. In the playoffs there are no shootouts; they keep playing full periods until someone scores." },
+      { h: "The playoffs", b: "Sixteen teams — eight per conference — make it. Every round is best-of-seven, and you have to win four rounds (16 games) to lift the Stanley Cup. It's widely considered the hardest championship in sports to win." },
+      { h: "Why casual fans love it", b: "Momentum swings in seconds, goalies make impossible saves, and playoff overtime is pure tension — the next goal ends the game. Players famously grow 'playoff beards' and don't shave until they're knocked out." },
+    ],
+  },
+  {
+    league: "MLS",
+    headline: "MLS — America's top soccer league, with playoffs",
+    season: "Late February → December",
+    progress: "MLS Cup Playoffs",
+    sections: [
+      { h: "The basics", b: "Major League Soccer has 30 clubs across the US and Canada, split into an Eastern and a Western Conference. Matches are two 45-minute halves; the clock never stops, and the referee adds a few minutes of 'stoppage time' at the end of each half." },
+      { h: "How the standings work", b: "3 points for a win, 1 for a tie, 0 for a loss. Records read like 16–11–7 (wins, losses, ties). Teams are ranked by points within their conference." },
+      { h: "The difference from European soccer", b: "In England's Premier League, whoever has the most points at the end is champion — no playoffs. MLS does it the American way: the top 9 in each conference make the MLS Cup Playoffs, so a team can get hot in the fall and win it all." },
+      { h: "How the playoffs work", b: "A wild-card game, then a best-of-three first round, then single knockout games — the conference semifinals, conference finals, and the MLS Cup final in early December. Ties in knockout games go to extra time and then penalty kicks." },
+      { h: "Why casual fans love it", b: "Lionel Messi plays for Inter Miami, the crowds and supporter sections are loud and colorful, and knockout games can be decided by a penalty shootout — one kick at a time, sudden death." },
+    ],
+  },
 ];
 
 // When the hand-curated tabs (Sports 101, Events) were last reviewed.
@@ -3758,6 +3808,23 @@ const BIG_EVENTS = [
   { dateKey: "2027-02-14", league: "NBA", title: "NBA All-Star Weekend", span: "Mid-February", where: "", tv: "",
     note: "Dunk contest, three-point shootout and the All-Star Game — the league's stars showing off for a weekend." },
 
+  { dateKey: "2026-12-12", league: "MLS", title: "MLS Conference Finals", span: "Saturday, December 12", where: "", tv: "Apple TV",
+    note: "Four teams left, two games, one spot in the MLS Cup final up for grabs on each side. Knockout soccer — a tie goes to extra time and penalties." },
+  { dateKey: "2026-12-17", league: "WVB", title: "Volleyball Final Four", span: "Semifinals, then the title match that weekend", where: "Alamodome, San Antonio", tv: "ESPN",
+    note: "The last four teams standing in the NCAA Tournament play for the national championship — huge crowds, and every match is win-or-go-home." },
+  { dateKey: "2026-12-19", league: "MLS", title: "MLS Cup Final", span: "Mid-to-late December", where: "Home of the higher seed", tv: "Apple TV / Fox",
+    note: "One match for the championship, hosted by whichever finalist had the better regular season." },
+  { dateKey: "2026-12-26", league: "EPL", title: "Boxing Day in the Premier League", span: "Saturday, December 26", where: "England", tv: "Peacock / USA",
+    note: "A British tradition: a full slate of matches the day after Christmas, then a packed holiday schedule — some teams play three games in a week." },
+  { dateKey: "2027-01-01", league: "EPL", title: "January Transfer Window Opens", span: "All of January", where: "", tv: "",
+    note: "Clubs can buy and sell players again for one month. Title contenders look for a final piece; teams fighting relegation spend to survive." },
+  { dateKey: "2027-04-17", league: "NHL", title: "Stanley Cup Playoffs Begin", span: "Mid-April", where: "", tv: "ESPN / TNT",
+    note: "Sixteen teams, four best-of-seven rounds, two months of overtime drama. Playoff hockey is the best time to start watching." },
+  { dateKey: "2027-06-24", league: "WC", title: "Women's World Cup Kicks Off", span: "June 24 – July 25", where: "Brazil", tv: "Fox",
+    note: "The first Women's World Cup in South America — 32 countries, a month of matches, and the USA chasing another star on its jersey." },
+  { dateKey: "2027-08-30", league: "USO", title: "US Open Begins", span: "Late August – mid-September", where: "Flushing Meadows, New York", tv: "ESPN",
+    note: "Tennis's last Grand Slam of the year — two weeks of night matches under the lights in Queens." },
+
   // Drafts — every league's yearly reset button.
   { kind: "draft", dateKey: "2027-04-13", league: "WNBA", title: "WNBA Draft", span: "Mid-April", where: "New York", tv: "ESPN",
     note: "College basketball's best go pro. The top picks are usually players you already watched in March Madness." },
@@ -3797,8 +3864,8 @@ const EVENT_KINDS = [
 const eventKind = e => (e.kind === "draft" || e.kind === "tickets") ? e.kind : "event";
 
 function NewsTab() {
-  const leagues = sortLeaguesByPriority(["WNBA", "NBA", "MLB", "NFL", "CFB", "WVB", "FIBA", "USO", "EPL", "NHL"]);
-  const [league, setLeague] = useState("WNBA");
+  const leagues = sortLeaguesByPriority(ALL_LEAGUES);
+  const [league, setLeague] = useState(leagues[0]);
   const [articles, setArticles] = useState(null); // null = loading
   useEffect(() => {
     let cancelled = false;
@@ -3911,7 +3978,7 @@ function EventsTab() {
     .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 
   const ofKind = merged.filter(e => kind === "ALL" || eventKind(e) === kind);
-  const leaguesPresent = sortLeaguesByPriority([...new Set(ofKind.map(e => e.league))]);
+  const leaguesPresent = sortLeaguesByPriority(ALL_LEAGUES);
   const upcoming = ofKind.filter(e => filter === "ALL" || e.league === filter);
 
   // Days until an event, for the countdown chip.
@@ -3954,7 +4021,9 @@ function EventsTab() {
       <LeagueDropdown leagues={leaguesPresent} value={filter} onChange={setFilter} allLabel="All sports" />
 
       {upcoming.length === 0 && (
-        <div style={{ fontSize: 13, color: C.inkFaint, padding: "10px 2px" }}>No upcoming events for this filter.</div>
+        <div style={{ background: C.surface, border: `1px solid ${C.line}`, borderRadius: 12, padding: "18px 18px", fontSize: 13, color: C.inkDim, lineHeight: 1.55 }}>
+          Nothing on the calendar for {filter === "ALL" ? "this filter" : leagueLabel(filter)} yet — big dates get added as leagues announce them.
+        </div>
       )}
 
       {upcoming.map((e, i) => {
@@ -4059,7 +4128,7 @@ function Chip({ bg, label, title }) {
 const STANDINGS_UPDATED = "July 15, 2026 · 9:00 AM CT";
 
 function StandingsTab() {
-  const leagues = sortLeaguesByPriority(["WNBA", "NBA", "MLB", "NFL", "CFB", "WVB", "FIBA", "USO", "EPL", "MLS", "NHL"]);
+  const leagues = sortLeaguesByPriority(ALL_LEAGUES);
   const [view, setView] = useState(leagues[0]); // open on whatever's furthest into its season
   const [tennisTour, setTennisTour] = useState("atp"); // ATP (men) / WTA (women) sub-toggle for US Open rankings
   const lc = LEAGUE_COLORS[view];
@@ -4139,7 +4208,8 @@ function StandingsTab() {
     : STANDINGS_UPDATED;
 
   const CONF_LABEL = { AL: "American League", NL: "National League", East: "Eastern Conference", West: "Western Conference", AFC: "AFC", NFC: "NFC" };
-  const PLAYOFF_CUT = { WNBA: 8, MLB: 6, NBA: 8, NFL: 7 };
+  const PLAYOFF_CUT = { WNBA: 8, MLB: 6, NBA: 8, NFL: 7, NHL: 8, MLS: 9 };
+  const POINTS_TABLE = view === "NHL" || view === "MLS"; // ranked by points, W-L-OT/T record
   // Regular-season length, so we can work out how many games a team has left.
   const SEASON_GAMES = { WNBA: 44, NBA: 82, NFL: 17, MLB: 162 };
 
@@ -4190,7 +4260,8 @@ function StandingsTab() {
     if (!r.inSpot) {
       return <Chip bg="#E8590C" label="IN THE HUNT" title={`Still alive for a playoff spot · ${r.rem} games left`} />;
     }
-    if (r.magic <= 0) return null;
+    // Early in a season every team is "50-something to clinch" — noise, not news.
+    if (r.magic <= 0 || r.magic > 10) return null;
     return (
       <Chip
         bg={r.magic <= 3 ? "#C8102E" : "#1D5BBF"}
@@ -4214,6 +4285,7 @@ function StandingsTab() {
           const isCut = t.rank === playoffCut;
           const statCells = cols.map(c => {
             if (c === "W–L") return `${t.w}–${t.l}`;
+            if (c === "REC") return `${t.w}–${t.l}–${t.otl != null ? t.otl : 0}`;
             if (c === "STRK") return t.streak;
             if (c === "GB")   return t.gb;
             if (c === "PTS")  return t.pts;
@@ -4386,6 +4458,9 @@ function StandingsTab() {
       {/* Header */}
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 6 }}>
         <span style={{ fontSize: 20, fontWeight: 900, color: C.ink }}>{s.emoji} {s.label}</span>
+        {hasLive && (seasonStatus(view, todayKey()) || {}).ended && (
+          <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", color: C.inkDim, background: C.lineSoft, borderRadius: 4, padding: "3px 7px", alignSelf: "center", whiteSpace: "nowrap" }}>FINAL · OFF-SEASON</span>
+        )}
       </div>
       <p style={{ fontSize: 13, color: C.inkDim, lineHeight: 1.55, marginBottom: 14 }}>{s.blurb}</p>
 
@@ -4561,13 +4636,15 @@ function StandingsTab() {
         </>
       ) : liveIsGrouped ? (
         <>
-          {renderGrouped(liveData, PLAYOFF_CUT[view] || 0, ["W–L", "GB"])}
+          {renderGrouped(liveData, PLAYOFF_CUT[view] || 0, POINTS_TABLE ? ["REC", "PTS"] : ["W–L", "GB"])}
           <div style={{ fontSize: 12, color: C.inkFaint, marginTop: 2, lineHeight: 1.5 }}>
             {view === "MLB"
               ? "All 30 teams, split by league (AL / NL). Green = in a playoff spot. GB = games behind the league leader."
-              : (view === "NBA" || view === "NFL")
-                ? "Final standings from the most recent season — the new season hasn't started yet. Green = made the playoffs."
-                : "GB = games behind the leader."}
+              : view === "NHL"
+                ? "Green = in a playoff spot. REC = wins–losses–overtime losses. PTS = 2 per win, 1 per overtime loss."
+                : view === "MLS"
+                  ? "Green = in a playoff spot. REC = wins–losses–ties. PTS = 3 per win, 1 per tie."
+                  : "Green = in a playoff spot. GB = games behind the conference leader."}
           </div>
         </>
       ) : (liveIsTable && s.isPoll) ? (
@@ -4980,9 +5057,9 @@ function PlayerDetailModal({ player, onClose }) {
 }
 
 function PlayersTab({ target }) {
-  const leagues = Object.keys(PLAYERS);
+  const leagues = sortLeaguesByPriority(ALL_LEAGUES);
   // null = home screen (all leagues collapsed/expanded), string = drilled into a league
-  const [openLeague, setOpenLeague] = useState("WNBA"); // WNBA pre-expanded on home
+  const [openLeague, setOpenLeague] = useState(leagues[0]); // most in-season league pre-expanded
   const [teamFilter, setTeamFilter] = useState("ALL");
   const [selectedPlayer, setSelectedPlayer] = useState(null); // for detail overlay
   const [teamsByLeague, setTeamsByLeague] = useState({}); // full team lists from the API
@@ -5085,7 +5162,7 @@ function PlayersTab({ target }) {
       {leagues.map(lg => {
         const lc = LEAGUE_COLORS[lg];
         const isOpen = openLeague === lg;
-        const data = PLAYERS[lg];
+        const data = PLAYERS[lg] || NO_CURATED_PLAYERS; // no hand-picked list → AI-picked stars + API rosters
         const apiTeams = teamsByLeague[lg];
         const allTeams = (apiTeams && apiTeams.length)
           ? apiTeams.map(t => t.name).sort()
