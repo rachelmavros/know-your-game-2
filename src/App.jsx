@@ -3234,28 +3234,46 @@ function WeekRundown({ liveEvents, stars }) {
   const personalScore = e => followsTeam(e) ? 2 : followsLeague(e.league) ? 1 : 0;
   const qualifying = [...curated, ...curatedMilestones, ...liveWeek, ...wcExtras]
     .filter(e => {
-      if (e.verdict < 3) return false;
-      // Follows override everything. For anything else, only "worth your time"
-      // and up — a random 3/5 baseball game shouldn't crowd out a genuine
-      // marquee event later in the week.
-      if (!(followsLeague(e.league) || followsTeam(e) || (e.verdict || 0) >= 4)) return false;
+      // Keep this list short and high-signal. Games with a team you follow
+      // always qualify. Games in a league you follow need to be "worth your
+      // time" (4+). Everything else only makes it if it's a true must-watch (5),
+      // e.g. a title game or a curated milestone.
+      const v = e.verdict || 0;
+      const ok = followsTeam(e) || (followsLeague(e.league) ? v >= 4 : v >= 5);
+      if (!ok) return false;
       const k = `${e.d}:${e.league}:${e.home || e.title}:${e.away || ""}`;
       if (seen.has(k)) return false;
       seen.add(k);
       return true;
     });
-  // Cap PER DAY, not globally, then flatten in day order. A cap taken after
-  // a flat chronological sort let a heavy day (today, with a full baseball
-  // slate) fill the whole budget before later days — like Saturday's big
-  // games — were ever reached. Capping per day guarantees every day in the
-  // week gets a shot at showing its best game(s).
-  const PER_DAY_CAP = 4;
-  const week = days.flatMap(d =>
-    qualifying
-      .filter(e => e.d === d)
-      .sort((a, b) => (personalScore(b) - personalScore(a)) || (b.verdict - a.verdict))
-      .slice(0, PER_DAY_CAP)
-  );
+  // Pick the best games across the whole week, capped at WEEK_CAP total and
+  // PER_DAY_CAP per day. The best game from each day gets the first pass, so
+  // one busy day can't crowd out a big Saturday. Remaining spots go to the
+  // highest-priority games left. The result is shown in day order.
+  const PER_DAY_CAP = 2;
+  const WEEK_CAP = 8;
+  const PER_LEAGUE_CAP = 2; // so bowl season or a full NBA night can't take over
+  const rank = (a, b) => (personalScore(b) - personalScore(a)) || (b.verdict - a.verdict);
+  const byDay = days.map(d => qualifying.filter(e => e.d === d).sort(rank));
+  const picked = new Set();
+  const count = pred => [...picked].filter(pred).length;
+  const fits = e => count(x => x.d === e.d) < PER_DAY_CAP &&
+    (followsTeam(e) || count(x => x.league === e.league) < PER_LEAGUE_CAP);
+  // Pass 1: one game per day (its best one that still fits the sport cap).
+  byDay.forEach(list => {
+    const e = list.find(fits);
+    if (e && picked.size < WEEK_CAP) picked.add(e);
+  });
+  // Pass 2: fill the remaining spots with the best games left.
+  for (const e of byDay.flat().sort(rank)) {
+    if (picked.size >= WEEK_CAP) break;
+    if (!picked.has(e) && fits(e)) picked.add(e);
+  }
+  const mins = t => {
+    const m = /(\d{1,2}):(\d{2})\s*(AM|PM)/i.exec(t || "");
+    return m ? (+m[1] % 12 + (/pm/i.test(m[3]) ? 12 : 0)) * 60 + +m[2] : -1;
+  };
+  const week = byDay.flatMap(list => list.filter(e => picked.has(e)).sort((a, b) => mins(a.time) - mins(b.time)));
 
   const brief = week.map(e =>
     `${e.d.slice(5)}: ${e.away ? `${e.away} at ${e.home}` : e.title} (${e.league}, importance ${e.verdict}/5) — ${e.note}`
@@ -5919,10 +5937,18 @@ export default function App() {
               <div style={{ fontSize: 10, fontWeight: 600, color: "rgba(255,255,255,0.75)", letterSpacing: "0.12em", marginTop: 2 }}>SPORTS FOR THE REST OF US</div>
             </div>
             {live.length > 0 && (
-              <div style={{ display: "flex", alignItems: "center", gap: 6, background: "rgba(0,0,0,0.2)", borderRadius: 20, padding: "4px 12px" }}>
+              <button
+                onClick={() => {
+                  // Jump to the "Happening now" list on Today. Switch tabs first,
+                  // then scroll once the Today content has rendered.
+                  setTab("today");
+                  setTimeout(() => document.getElementById("live-now")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+                }}
+                aria-label={`See ${live.length} live game${live.length === 1 ? "" : "s"}`}
+                style={{ display: "flex", alignItems: "center", gap: 6, background: "rgba(0,0,0,0.2)", border: "none", borderRadius: 20, padding: "4px 12px", cursor: "pointer", fontFamily: "inherit" }}>
                 <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#fff", animation: "pulse 1.4s infinite" }} />
-                <span style={{ fontSize: 11, fontWeight: 800, color: "#fff", letterSpacing: "0.08em" }}>{live.length} LIVE</span>
-              </div>
+                <span style={{ fontSize: 11, fontWeight: 800, color: "#fff", letterSpacing: "0.08em", whiteSpace: "nowrap" }}>{live.length} LIVE ›</span>
+              </button>
             )}
             <div style={{ marginLeft: "auto" }}>
               {user ? (
@@ -5959,9 +5985,12 @@ export default function App() {
                 Live schedule connected
               </div>
             )}
+            {/* The header's LIVE button scrolls here. If the featured game is
+                live, land on it; otherwise land on the "Happening now" list. */}
+            {hero?.status === "live" && <div id="live-now" style={{ scrollMarginTop: 150 }} />}
             {hero && <HeroCard game={hero} alertOn={gameAlerts.includes(hero.id)} onAlert={toggleGameAlert} />}
             {live.length > 0 && (
-              <div style={{ marginBottom: 22 }}>
+              <div id={hero?.status === "live" ? undefined : "live-now"} style={{ marginBottom: 22, scrollMarginTop: 150 }}>
                 <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.12em", color: C.red, marginBottom: 12 }}>● HAPPENING NOW</div>
                 {live.map(g => <GameCard key={g.id} game={g} alertOn={gameAlerts.includes(g.id)} onAlert={toggleGameAlert} compact />)}
               </div>
