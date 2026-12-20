@@ -5937,10 +5937,18 @@ export default function App() {
               <div style={{ fontSize: 10, fontWeight: 600, color: "rgba(255,255,255,0.75)", letterSpacing: "0.12em", marginTop: 2 }}>SPORTS FOR THE REST OF US</div>
             </div>
             {live.length > 0 && (
-              <div style={{ display: "flex", alignItems: "center", gap: 6, background: "rgba(0,0,0,0.2)", borderRadius: 20, padding: "4px 12px" }}>
+              <button
+                onClick={() => {
+                  // Jump to the "Happening now" list on Today. Switch tabs first,
+                  // then scroll once the Today content has rendered.
+                  setTab("today");
+                  setTimeout(() => document.getElementById("live-now")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+                }}
+                aria-label={`See ${live.length} live game${live.length === 1 ? "" : "s"}`}
+                style={{ display: "flex", alignItems: "center", gap: 6, background: "rgba(0,0,0,0.2)", border: "none", borderRadius: 20, padding: "4px 12px", cursor: "pointer", fontFamily: "inherit" }}>
                 <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#fff", animation: "pulse 1.4s infinite" }} />
-                <span style={{ fontSize: 11, fontWeight: 800, color: "#fff", letterSpacing: "0.08em" }}>{live.length} LIVE</span>
-              </div>
+                <span style={{ fontSize: 11, fontWeight: 800, color: "#fff", letterSpacing: "0.08em", whiteSpace: "nowrap" }}>{live.length} LIVE ›</span>
+              </button>
             )}
             <div style={{ marginLeft: "auto" }}>
               {user ? (
@@ -5977,9 +5985,12 @@ export default function App() {
                 Live schedule connected
               </div>
             )}
+            {/* The header's LIVE button scrolls here. If the featured game is
+                live, land on it; otherwise land on the "Happening now" list. */}
+            {hero?.status === "live" && <div id="live-now" style={{ scrollMarginTop: 150 }} />}
             {hero && <HeroCard game={hero} alertOn={gameAlerts.includes(hero.id)} onAlert={toggleGameAlert} />}
             {live.length > 0 && (
-              <div style={{ marginBottom: 22 }}>
+              <div id={hero?.status === "live" ? undefined : "live-now"} style={{ marginBottom: 22, scrollMarginTop: 150 }}>
                 <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.12em", color: C.red, marginBottom: 12 }}>● HAPPENING NOW</div>
                 {live.map(g => <GameCard key={g.id} game={g} alertOn={gameAlerts.includes(g.id)} onAlert={toggleGameAlert} compact />)}
               </div>
