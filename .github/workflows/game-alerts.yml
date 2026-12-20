@@ -17,6 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - name: Probe
+        run: |
+          for h in know-your-game-ochre.vercel.app know-your-game-2.vercel.app know-your-game-2-rachel-s-projects11.vercel.app know-your-game-2-git-main-rachel-s-projects11.vercel.app; do
+            echo "$h api=$(curl -s -o /dev/null -w '%{http_code}' https://$h/api/standings) home=$(curl -s -o /dev/null -w '%{http_code}' https://$h/)"
+          done
       - name: Send starting-soon alerts
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
