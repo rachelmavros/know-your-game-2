@@ -4,6 +4,7 @@
 //   /api/scores?league=EPL&start=2026-08-22&end=2026-09-15
 
 import { scoreCompetition, isNationalTv, scoreTennisMatch } from './_verdict.js';
+import { classifyStage } from './_stage.js';
 import { fetchScoreboardRange } from './_espn.js';
 
 const LEAGUE_PATH = {
@@ -158,6 +159,12 @@ export default async function handler(req, res) {
         verdict = scored.verdict;
         reasons = scored.reasons;
       } catch { /* fall back to a neutral verdict for this one game */ }
+      // Title and playoff games get a banner on the card, and never rate
+      // below must-watch / worth-your-time.
+      let stage = '', stageTier = '';
+      try { ({ stage, tier: stageTier } = classifyStage(league, ev, comp)); } catch { /* no banner */ }
+      if (stageTier === 'title') { verdict = 5; reasons = ['Championship game', ...reasons]; }
+      else if (stageTier === 'playoff' && verdict < 4) { verdict = 4; reasons = ['Playoff game', ...reasons]; }
       const rankOf = c => {
         const r = c.curatedRank && c.curatedRank.current;
         return (typeof r === 'number' && r > 0 && r < 99) ? r : null;
@@ -177,6 +184,7 @@ export default async function handler(req, res) {
         awayScore: A.score != null && A.score !== '' ? Number(A.score) : null,
         network, isNationalTv: isNationalTv(network),
         verdict, verdictWhy: reasons,
+        stage, stageTier,
         homeRank: rankOf(H), awayRank: rankOf(A),
         homeRecord: recOf(H), awayRecord: recOf(A),
       });

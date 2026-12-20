@@ -433,6 +433,7 @@ function useLiveSchedule() {
             channel: g.network || "", tagline: label,
             note: label, fromApi: true,
             round: g.round || "", resultText: g.resultText || "", tour: g.tour || "", setScore: g.setScore || "",
+            stage: g.stage || "", stageTier: g.stageTier || "",
           });
         }));
         // Overlay live scores + status onto WNBA/MLB games from BallDontLie.
@@ -455,6 +456,7 @@ function useLiveSchedule() {
             // (which all defaulted to a flat 3) take the computed rating.
             if (g.verdict && ev.fromApi) { ev.verdict = g.verdict; ev.verdictWhy = g.verdictWhy || []; }
             if (g.homeRecord) { ev.homeRecord = g.homeRecord; ev.awayRecord = g.awayRecord; }
+            if (g.stageTier) { ev.stage = g.stage; ev.stageTier = g.stageTier; }
           }));
         };
         overlay("WNBA", wnbaScores);
@@ -1468,6 +1470,39 @@ function LeaguePill({ league, small }) {
   );
 }
 
+// Full sport name for banners ("College Volleyball", not "WVB").
+const sportName = lg => LEAGUE_LABEL[lg] || lg;
+// Title games first, then playoff games, then everything else.
+const stageRank = g => g.stageTier === "title" ? 2 : g.stageTier === "playoff" ? 1 : 0;
+const GOLD = "#B8860B";
+
+// Banner across the top of a card for championship and playoff games, so a
+// title game can't be mistaken for a regular-season one.
+// "NCAA Volleyball · National Championship" → headline "NATIONAL CHAMPIONSHIP"
+// on the left, the sport on the right.
+function StageBanner({ game, radius = 0 }) {
+  if (game.stageTier !== "title" && game.stageTier !== "playoff") return null;
+  const title = game.stageTier === "title";
+  const parts = (game.stage || "").split(" · ");
+  const headline = title
+    ? (/national championship|final$|finals|series|super bowl|cup/i.test(parts[parts.length - 1]) && parts.length > 1 ? parts[parts.length - 1] : "Championship")
+    : (parts.length > 1 ? parts.slice(1).join(" · ") : "Playoffs");
+  const event = parts.length > 1 ? parts[0] : (game.stage || "");
+  return (
+    <div style={{
+      background: title ? `linear-gradient(90deg, ${GOLD} 0%, #DAA520 100%)` : C.ink,
+      color: "#fff", padding: "8px 14px", display: "flex", alignItems: "center", gap: 8,
+      borderRadius: radius, flexWrap: "wrap",
+    }}>
+      <span style={{ fontSize: 15 }}>{title ? "🏆" : "🔥"}</span>
+      <span style={{ fontSize: 12, fontWeight: 900, letterSpacing: "0.1em", textTransform: "uppercase" }}>{headline}</span>
+      <span style={{ fontSize: 11.5, fontWeight: 700, color: "rgba(255,255,255,0.85)", marginLeft: "auto" }}>
+        {SPORT_EMOJI[game.league] || ""} {event && !/playoffs?$/i.test(event) ? event : sportName(game.league)}
+      </span>
+    </div>
+  );
+}
+
 // Team logo badge — colored disc with the team's monogram. Always renders, no broken images.
 function TeamLogo({ team, size = 26 }) {
   const c = teamColor(team);
@@ -2003,8 +2038,9 @@ function HeroCard({ game, alertOn, onAlert }) {
       background: C.surface, borderRadius: 14, overflow: "hidden", marginBottom: 22,
       border: `1px solid ${C.line}`, boxShadow: "0 6px 24px rgba(20,32,43,0.08)",
     }}>
-      <div style={{ background: lc, padding: "10px 20px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <span style={{ fontSize: 11, fontWeight: 800, color: "#fff", letterSpacing: "0.14em" }}>★ EDITOR'S PICK</span>
+      <StageBanner game={game} />
+      <div style={{ background: lc, padding: "10px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <span style={{ fontSize: 11, fontWeight: 800, color: "#fff", letterSpacing: "0.14em" }}>★ EDITOR'S PICK · {sportName(game.league).toUpperCase()}</span>
         <span style={{ fontSize: 12, fontWeight: 700, color: "rgba(255,255,255,0.9)" }}>{game.day} · {game.time}</span>
       </div>
       <div style={{ padding: "22px 20px 24px" }}>
@@ -2030,7 +2066,7 @@ function HeroCard({ game, alertOn, onAlert }) {
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <WatchOptions game={game} color={lc} big />
           <MatchupBreakdown game={game} />
-          <span style={{ marginLeft: "auto" }}><AlertBell on={alertOn} onClick={() => onAlert(game.id)} size={34} /></span>
+          <span style={{ marginLeft: "auto" }}><AlertBell on={alertOn} onClick={() => onAlert(game.id, game)} size={34} /></span>
         </div>
       </div>
     </div>
@@ -2107,7 +2143,7 @@ function GameCard({ game, alertOn, onAlert, compact }) {
   // watch options. Only "must watch" (5) always gets the full-size treatment;
   // everything else condenses, live games included, so a full slate of lower-
   // stakes games doesn't eat the whole screen.
-  const slim = compact && game.verdict < 5;
+  const slim = compact && game.verdict < 5 && !stageRank(game);
   const [expanded, setExpanded] = useState(false);
 
   if (slim && !expanded) {
@@ -2151,12 +2187,15 @@ function GameCard({ game, alertOn, onAlert, compact }) {
     );
   }
 
+  const big = stageRank(game) > 0;
   return (
     <div style={{
-      display: "flex", background: C.surface, borderRadius: 11, overflow: "hidden", marginBottom: 11,
-      border: `1px solid ${isLive ? "#C8102E40" : C.line}`,
-      boxShadow: "0 2px 8px rgba(20,32,43,0.04)",
+      background: C.surface, borderRadius: 11, overflow: "hidden", marginBottom: 11,
+      border: big ? `2px solid ${game.stageTier === "title" ? GOLD : C.ink}` : `1px solid ${isLive ? "#C8102E40" : C.line}`,
+      boxShadow: big ? "0 6px 20px rgba(20,32,43,0.10)" : "0 2px 8px rgba(20,32,43,0.04)",
     }}>
+    <StageBanner game={game} />
+    <div style={{ display: "flex" }}>
       <div style={{ width: 5, background: lc, flexShrink: 0 }} />
       <div style={{ flex: 1, padding: "14px 16px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 9, flexWrap: "wrap" }}>
@@ -2236,7 +2275,7 @@ function GameCard({ game, alertOn, onAlert, compact }) {
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <WatchOptions game={game} color={lc} />
           <MatchupBreakdown game={game} />
-          <span style={{ marginLeft: "auto" }}><AlertBell on={alertOn} onClick={() => onAlert(game.id)} /></span>
+          <span style={{ marginLeft: "auto" }}><AlertBell on={alertOn} onClick={() => onAlert(game.id, game)} /></span>
         </div>
         {expanded && (
           <button onClick={e => { e.stopPropagation(); setExpanded(false); }} style={{
@@ -2245,6 +2284,7 @@ function GameCard({ game, alertOn, onAlert, compact }) {
           }}>▴ Show less</button>
         )}
       </div>
+    </div>
     </div>
   );
 }
@@ -2262,6 +2302,7 @@ function CalGameCard({ e, aid, alerts, onAlert }) {
       borderLeft: `4px solid ${e.verdict >= 5 ? C.red : lc}`,
       borderRadius: 10, padding: "15px 16px", marginBottom: 8,
     }}>
+      {stageRank(e) > 0 && <div style={{ margin: "-15px -16px 12px", overflow: "hidden", borderRadius: "0 9px 0 0" }}><StageBanner game={e} /></div>}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
         <LeaguePill league={e.league} small />
         <span style={{ fontSize: 11, color: C.inkDim, fontWeight: 600 }}>{e.time}</span>
@@ -2284,7 +2325,7 @@ function CalGameCard({ e, aid, alerts, onAlert }) {
 
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <WatchOptions game={e} color={lc} />
-        <span style={{ marginLeft: "auto" }}><AlertBell on={alerts.includes(aid)} onClick={() => onAlert(aid)} /></span>
+        <span style={{ marginLeft: "auto" }}><AlertBell on={alerts.includes(aid)} onClick={() => onAlert(aid, e)} /></span>
       </div>
     </div>
   );
@@ -2856,7 +2897,37 @@ async function sendTestPush(prefs, stars, kind = "daily") {
   return res.json();
 }
 
-function PushCard({ prefs, stars }) {
+// The fields the server needs to time a belled game's alert. Calendar ids
+// start with the date ("2026-12-20-WVB-…"), which covers curated entries
+// that don't carry a dateKey of their own.
+function alertInfo(g, id) {
+  const dateKey = g.dateKey || g.d || (/^\d{4}-\d{2}-\d{2}/.exec(id || "") || [])[0] || "";
+  return {
+    league: g.league, home: g.home || "", away: g.away || "", title: g.title || "",
+    dateKey, time: g.time || "", channel: g.channel || "",
+    stage: g.stage || "", stageTier: g.stageTier || "",
+  };
+}
+
+// Today-tab banner until notifications are on.
+function AlertsNudge({ onGo }) {
+  return (
+    <button onClick={onGo} style={{
+      display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
+      background: C.surface, border: `1px solid ${C.line}`, borderRadius: 12,
+      padding: "12px 14px", marginBottom: 14, cursor: "pointer", fontFamily: "inherit",
+    }}>
+      <span style={{ fontSize: 22 }}>🔔</span>
+      <span style={{ flex: 1 }}>
+        <span style={{ display: "block", fontSize: 13.5, fontWeight: 800, color: C.ink }}>Never miss a big game</span>
+        <span style={{ display: "block", fontSize: 12, color: C.inkDim, lineHeight: 1.45 }}>Get a push before championships, playoff games and any game you tap the bell on.</span>
+      </span>
+      <span style={{ fontSize: 12, fontWeight: 800, color: C.red, whiteSpace: "nowrap" }}>Turn on ›</span>
+    </button>
+  );
+}
+
+function PushCard({ prefs, stars, onPushChange }) {
   const [state, setState] = useState("loading"); // loading|on|off|working|denied|unsupported|error
   const [errMsg, setErrMsg] = useState("");
   const [testState, setTestState] = useState("idle"); // idle|sending|sent|error
@@ -2869,13 +2940,8 @@ function PushCard({ prefs, stars }) {
       .catch(() => setState("off"));
   }, []);
 
-  // Keep the server's copy of prefs/follows current while subscribed.
-  useEffect(() => {
-    if (state !== "on") return;
-    getPushSubscription().then(sub => {
-      if (sub) savePushSubscription(sub, prefs, stars).catch(() => {});
-    });
-  }, [prefs, stars, state]);
+  // The App keeps the server's copy of prefs current; just tell it we're on.
+  useEffect(() => { if (state === "on" && onPushChange) onPushChange(true); }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const enable = async () => {
     setState("working");
@@ -2908,10 +2974,10 @@ function PushCard({ prefs, stars }) {
       {state === "on" && (
         <>
           <div style={{ fontSize: 12.5, color: C.inkMid, lineHeight: 1.55, marginBottom: 12 }}>
-            ✓ You're all set. Each morning you'll get a heads-up featuring your top game of the day, plus separate alerts for playoff and finals games (set them up below). Tap any alert to jump straight to that game.
+            ✓ You're all set. Choose what you hear about below. Tap any alert to jump straight to that game.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            {[["daily", "🔔 Test daily alert"], ["big", "🏆 Test playoff alert"]].map(([k, lbl]) => (
+            {[["soon", "⏰ Test starting-soon"], ["big", "🏆 Test playoff alert"], ["daily", "🔔 Test daily alert"]].map(([k, lbl]) => (
               <button key={k} onClick={() => test(k)} disabled={testState === "sending"} style={{
                 background: C.surface, color: C.red, border: `1px solid ${C.red}`,
                 borderRadius: 8, padding: "8px 14px", fontSize: 12.5, fontWeight: 700,
@@ -2926,7 +2992,7 @@ function PushCard({ prefs, stars }) {
       {(state === "off" || state === "error" || state === "working") && (
         <>
           <div style={{ fontSize: 12.5, color: C.inkMid, lineHeight: 1.55, marginBottom: 12 }}>
-            Get a daily heads-up on your phone about the games worth watching.
+            Get a push before championships, playoff games, and any game you tap the 🔔 on.
           </div>
           <button onClick={enable} disabled={state === "working"} style={{
             background: state === "working" ? C.line : C.red, color: "#fff", border: "none",
@@ -2957,25 +3023,22 @@ function PushCard({ prefs, stars }) {
 // Leagues the playoff/finals alerts can cover (matches BIG_LEAGUES in api/_push.js).
 const BIG_ALERT_LEAGUES = ["NFL", "NBA", "WNBA", "MLB", "NHL", "CFB", "WCBB", "WVB", "MLS"];
 
-function AlertsTab({ prefs, onPrefChange, gameAlerts, calAlerts, stars }) {
-  const rows = [
-    { key: "myFeed",    label: "Big games in my followed teams", desc: "Worth-your-time games in your leagues and teams." },
-    { key: "closeGame", label: "Close finishes — live now", desc: "When a live game is tied or within a score late." },
-    { key: "morning",   label: "Morning-of reminders", desc: "A heads-up each morning you have a game alert." },
-  ];
-  const total = gameAlerts.length + calAlerts.length;
+function AlertsTab({ prefs, pushPrefs, onPrefChange, gameAlerts, calAlerts, stars, alertGames, onRemoveAlert, onPushChange }) {
   // Empty/missing list = every league.
   const bigLeagues = Array.isArray(prefs.bigLeagues) && prefs.bigLeagues.length ? prefs.bigLeagues : BIG_ALERT_LEAGUES;
   const toggleBigLeague = lg => {
     const next = bigLeagues.includes(lg) ? bigLeagues.filter(x => x !== lg) : [...bigLeagues, lg];
     onPrefChange("bigLeagues", next.length === BIG_ALERT_LEAGUES.length ? [] : next);
   };
-  const playoffOn = prefs.mustWatch !== false || prefs.weeklyBig !== false;
-  const row = (r, extra) => (
-    <div key={r.key} style={{
-      display: "flex", alignItems: "center", gap: 14, padding: "15px 16px",
-      ...(extra || { background: C.surface, border: `1px solid ${C.line}`, borderRadius: 11, marginBottom: 8 }),
-    }}>
+  const playoffOn = prefs.titleSoon !== false || prefs.mustWatch !== false || prefs.weeklyBig !== false;
+  const today = todayKey();
+  // Upcoming belled games, soonest first. Older ones drop off on their own.
+  const mine = [...new Set([...gameAlerts, ...calAlerts])]
+    .map(id => ({ id, g: alertGames[id] }))
+    .filter(x => x.g && x.g.dateKey >= today)
+    .sort((a, b) => (a.g.dateKey + timeSortKey(a.g.time)).localeCompare(b.g.dateKey + timeSortKey(b.g.time)));
+  const row = r => (
+    <div key={r.key} style={{ display: "flex", alignItems: "center", gap: 14, padding: "15px 16px" }}>
       <div style={{ flex: 1 }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: C.ink, marginBottom: 3 }}>{r.label}</div>
         <div style={{ fontSize: 12, color: C.inkDim, lineHeight: 1.45 }}>{r.desc}</div>
@@ -2983,18 +3046,22 @@ function AlertsTab({ prefs, onPrefChange, gameAlerts, calAlerts, stars }) {
       <Toggle on={prefs[r.key] !== false} onChange={v => onPrefChange(r.key, v)} />
     </div>
   );
+  const divider = <div style={{ height: 1, background: C.lineSoft }} />;
+  const card = { background: C.surface, border: `1px solid ${C.line}`, borderRadius: 12, marginBottom: 22, overflow: "hidden" };
+  const heading = t => <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", color: C.inkFaint, marginBottom: 12 }}>{t}</div>;
   return (
     <div>
       <InstallPrompt />
-      <PushCard prefs={prefs} stars={stars} />
+      <PushCard prefs={pushPrefs} stars={stars} onPushChange={onPushChange} />
 
-      {/* Playoff & finals alerts — their own card, separate from the daily push */}
-      <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", color: C.inkFaint, marginBottom: 12 }}>🏆 PLAYOFF & FINALS ALERTS</div>
-      <div style={{ background: C.surface, border: `1px solid ${C.line}`, borderRadius: 12, marginBottom: 22, overflow: "hidden" }}>
-        {row({ key: "mustWatch", label: "Game-day playoff alerts", desc: "A separate alert at 10am CT on any day with playoff, finals or championship games — what's at stake, when, and where to watch." }, {})}
-        <div style={{ height: 1, background: C.lineSoft }} />
-        {row({ key: "weeklyBig", label: "This week's big games", desc: "Every Monday: the week's playoff and title games in one notification." }, {})}
-        <div style={{ height: 1, background: C.lineSoft }} />
+      {heading("🏆 PLAYOFF & CHAMPIONSHIP ALERTS")}
+      <div style={card}>
+        {row({ key: "titleSoon", label: "Championship games: 30 min before", desc: "A push half an hour before every title game, like a national championship, the Finals or the Super Bowl. No bell tap needed." })}
+        {divider}
+        {row({ key: "mustWatch", label: "Playoff game days", desc: "At 10am CT on any day with playoff or finals games: what's at stake, when, and where to watch." })}
+        {divider}
+        {row({ key: "weeklyBig", label: "This week's big games", desc: "Every Monday: the week's playoff and title games in one notification." })}
+        {divider}
         <div style={{ padding: "14px 16px", opacity: playoffOn ? 1 : 0.45 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: C.inkMid, marginBottom: 10 }}>Sports to cover</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -3011,23 +3078,50 @@ function AlertsTab({ prefs, onPrefChange, gameAlerts, calAlerts, stars }) {
             })}
           </div>
           <div style={{ fontSize: 11.5, color: C.inkFaint, lineHeight: 1.5, marginTop: 12 }}>
-            Example: <span style={{ color: C.inkMid, fontWeight: 600 }}>🏆 World Series · Game 6 tonight</span> — "Dodgers at Yankees · 7:08 PM CT on FOX. Yankees lead 3-2 — Yankees can clinch."
+            Example: <span style={{ color: C.inkMid, fontWeight: 600 }}>🏆 NCAA Volleyball · National Championship starts in 30 min</span>: "Louisville at Pittsburgh · 2:30 PM CT on ABC"
           </div>
         </div>
       </div>
 
-      <div style={{ background: C.redSoft, border: `1px solid ${C.red}`, borderRadius: 11, padding: "14px 16px", marginBottom: 22 }}>
-        <div style={{ fontSize: 14, fontWeight: 800, color: C.red, marginBottom: 4 }}>
-          {total} alert{total !== 1 ? "s" : ""} set
-        </div>
-        <div style={{ fontSize: 12, color: C.inkMid, lineHeight: 1.55 }}>
-          Pick which kinds of games matter to you below. With notifications on, you'll get a morning heads-up about the ones worth watching.
-        </div>
+      {heading(`🔔 YOUR GAME ALERTS${mine.length ? ` · ${mine.length}` : ""}`)}
+      <div style={card}>
+        {mine.length ? mine.map(({ id, g }, i) => (
+          <div key={id}>
+            {i > 0 && divider}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px" }}>
+              <span style={{ fontSize: 16 }}>{g.stageTier === "title" ? "🏆" : (SPORT_EMOJI[g.league] || "📣")}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: C.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {g.away && g.home ? `${g.away} at ${g.home}` : g.title}
+                </div>
+                <div style={{ fontSize: 11.5, color: C.inkDim }}>
+                  {dayLabel(g.dateKey)}{g.time ? ` · ${g.time}` : ""}{g.channel ? ` · ${g.channel}` : ""}{g.stage ? ` · ${g.stage}` : ""}
+                </div>
+              </div>
+              <button onClick={() => onRemoveAlert(id)} aria-label="Remove alert" style={{
+                background: "none", border: `1px solid ${C.line}`, borderRadius: 14, width: 28, height: 28,
+                color: C.inkDim, cursor: "pointer", fontSize: 13, flexShrink: 0, fontFamily: "inherit",
+              }}>✕</button>
+            </div>
+          </div>
+        )) : (
+          <div style={{ padding: "16px", fontSize: 12.5, color: C.inkDim, lineHeight: 1.55 }}>
+            Tap the 🔔 on any game card and we'll send a push 30 minutes before it starts.
+          </div>
+        )}
+        {divider}
+        {row({ key: "morning", label: "Morning-of reminder", desc: "Each morning, a list of the games you've belled for that day." })}
       </div>
-      <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", color: C.inkFaint, marginBottom: 12 }}>NOTIFY ME WHEN</div>
-      {rows.map(r => row(r))}
     </div>
   );
+}
+
+// "2:30 PM CT" → "1430" so belled games sort by start time.
+function timeSortKey(t) {
+  const m = /(\d{1,2}):(\d{2})\s*(AM|PM)/i.exec(t || "");
+  if (!m) return "9999";
+  const h = (+m[1] % 12) + (/pm/i.test(m[3]) ? 12 : 0);
+  return String(h).padStart(2, "0") + m[2];
 }
 
 /* ─── FEED ────────────────────────────────────────────────── */
@@ -3222,6 +3316,7 @@ function WeekRundown({ liveEvents, stars }) {
       d, league: e.league, home: e.home, away: e.away,
       time: e.time || "", verdict: e.verdict || 3, channel: e.channel || "",
       note: e.note || e.summary || e.tagline || "",
+      stage: e.stage || "", stageTier: e.stageTier || "",
     })));
 
   // Merge curated + live + WC, de-duping by date + teams. Filtered against
@@ -3253,12 +3348,12 @@ function WeekRundown({ liveEvents, stars }) {
   const PER_DAY_CAP = 2;
   const WEEK_CAP = 8;
   const PER_LEAGUE_CAP = 2; // so bowl season or a full NBA night can't take over
-  const rank = (a, b) => (personalScore(b) - personalScore(a)) || (b.verdict - a.verdict);
+  const rank = (a, b) => (stageRank(b) - stageRank(a)) || (personalScore(b) - personalScore(a)) || (b.verdict - a.verdict);
   const byDay = days.map(d => qualifying.filter(e => e.d === d).sort(rank));
   const picked = new Set();
   const count = pred => [...picked].filter(pred).length;
   const fits = e => count(x => x.d === e.d) < PER_DAY_CAP &&
-    (followsTeam(e) || count(x => x.league === e.league) < PER_LEAGUE_CAP);
+    (followsTeam(e) || e.stageTier === "title" || count(x => x.league === e.league) < PER_LEAGUE_CAP);
   // Pass 1: one game per day (its best one that still fits the sport cap).
   byDay.forEach(list => {
     const e = list.find(fits);
@@ -3276,7 +3371,7 @@ function WeekRundown({ liveEvents, stars }) {
   const week = byDay.flatMap(list => list.filter(e => picked.has(e)).sort((a, b) => mins(a.time) - mins(b.time)));
 
   const brief = week.map(e =>
-    `${e.d.slice(5)}: ${e.away ? `${e.away} at ${e.home}` : e.title} (${e.league}, importance ${e.verdict}/5) — ${e.note}`
+    `${e.d.slice(5)}: ${e.away ? `${e.away} at ${e.home}` : e.title} (${e.league}${e.stage ? `, ${e.stage}` : ""}, importance ${e.verdict}/5) — ${e.note}`
   ).join("\n");
 
   const dayName = iso => dayLabel(iso);
@@ -3361,6 +3456,8 @@ ${brief}`;
                 <div style={{ fontSize: 13, lineHeight: 1.5 }}>
                   <span style={{ color: "rgba(255,255,255,0.55)", fontWeight: 700 }}>{dayName(e.d)} · {e.time}</span>
                   <span style={{ color: "#fff", fontWeight: 600 }}> — {e.away ? `${e.away} at ${e.home}` : e.title}</span>
+                  {e.stageTier === "title" && <span style={{ color: "#FFD54F", fontWeight: 800, fontSize: 12 }}> 🏆 {e.stage}</span>}
+                  {e.stageTier === "playoff" && <span style={{ color: "#FFB199", fontWeight: 800, fontSize: 12 }}> · {e.stage}</span>}
                   <span style={{ color: "rgba(255,255,255,0.5)", fontSize: 12 }}> ({e.league}, 📺 {e.channel})</span>
                 </div>
               </div>
@@ -5748,8 +5845,11 @@ export default function App() {
   const [stars, setStars] = useState(() => load("kyg-stars-v5", { leagues: ["WNBA"], teams: [] }));
   const [gameAlerts, setGameAlerts] = useState(() => load("kyg-galerts-v3", []));
   const [calAlerts, setCalAlerts] = useState(() => load("kyg-calerts-v2", []));
+  // Details for each belled game (id → game), so the server can send a push
+  // 30 minutes before it starts and list it in the morning-of reminder.
+  const [alertGames, setAlertGames] = useState(() => load("kyg-alert-games-v1", {}));
   // Defaults merged under saved prefs so newly added settings start on for existing users.
-  const [prefs, setPrefs] = useState(() => ({ mustWatch: true, weeklyBig: true, myFeed: true, closeGame: false, morning: true, ...load("kyg-prefs-v3", {}) }));
+  const [prefs, setPrefs] = useState(() => ({ titleSoon: true, mustWatch: true, weeklyBig: true, morning: true, ...load("kyg-prefs-v3", {}) }));
   const [filters, setFilters] = useState({ sport: "ALL", team: "ALL", city: "ALL" });
   const [user, setUser] = useState(() => load("kyg-user", null));
   const [showLogin, setShowLogin] = useState(false);
@@ -5780,8 +5880,37 @@ export default function App() {
   const prefChange = (k, v) => setPrefs(p => { const n = { ...p, [k]: v }; save("kyg-prefs-v3", n); return n; });
   const toggleLeague = id => setStars(p => { const has = p.leagues?.includes(id); const n = { ...p, leagues: has ? p.leagues.filter(l=>l!==id) : [...(p.leagues||[]), id] }; save("kyg-stars-v5", n); flash(has?`Unfollowed ${id}`:`Following ${id}`); return n; });
   const toggleTeam = (lg, t) => setStars(p => { const ex = (p.teams||[]).some(x=>x.name===t.name&&x.league===lg); const n = { ...p, teams: ex ? p.teams.filter(x=>!(x.name===t.name&&x.league===lg)) : [...(p.teams||[]), {...t, league:lg}] }; save("kyg-stars-v5", n); flash(ex?`Unfollowed ${t.name}`:`Following ${t.name}`); return n; });
-  const toggleGameAlert = id => setGameAlerts(p => { const n = p.includes(id)?p.filter(x=>x!==id):[...p,id]; save("kyg-galerts-v3", n); flash(p.includes(id)?"Alert removed":"🔔 We'll remind you"); return n; });
-  const toggleCalAlert = id => setCalAlerts(p => { const n = p.includes(id)?p.filter(x=>x!==id):[...p,id]; save("kyg-calerts-v2", n); flash(p.includes(id)?"Alert removed":"🔔 Alert set"); return n; });
+  const [pushOn, setPushOn] = useState(null); // null = still checking
+  useEffect(() => { getPushSubscription().then(sub => setPushOn(!!sub)).catch(() => {}); }, [tab]);
+  const rememberGame = (id, game, on) => setAlertGames(p => {
+    const n = { ...p };
+    if (on && game) n[id] = alertInfo(game, id);
+    else delete n[id];
+    save("kyg-alert-games-v1", n);
+    return n;
+  });
+  const bellToast = had => had ? "Alert removed"
+    : pushOn ? "🔔 We'll ping you 30 min before it starts"
+    : "🔔 Saved. Turn on notifications in Alerts to get a push";
+  const toggleGameAlert = (id, game) => setGameAlerts(p => { const had = p.includes(id); const n = had?p.filter(x=>x!==id):[...p,id]; save("kyg-galerts-v3", n); rememberGame(id, game, !had); flash(bellToast(had)); return n; });
+  const toggleCalAlert = (id, game) => setCalAlerts(p => { const had = p.includes(id); const n = had?p.filter(x=>x!==id):[...p,id]; save("kyg-calerts-v2", n); rememberGame(id, game, !had); flash(bellToast(had)); return n; });
+  const removeAlert = id => {
+    setGameAlerts(p => { const n = p.filter(x => x !== id); save("kyg-galerts-v3", n); return n; });
+    setCalAlerts(p => { const n = p.filter(x => x !== id); save("kyg-calerts-v2", n); return n; });
+    rememberGame(id, null, false);
+  };
+  // What the server sees: prefs plus the upcoming belled games.
+  const todayForAlerts = todayKey();
+  const bellGames = Object.values(alertGames).filter(g => g.dateKey && g.dateKey >= todayForAlerts);
+  const pushPrefs = { ...prefs, bellGames };
+  const pushSyncKey = JSON.stringify([pushPrefs, stars]);
+  useEffect(() => {
+    if (!pushOn) return;
+    const t = setTimeout(() => {
+      getPushSubscription().then(sub => { if (sub) savePushSubscription(sub, pushPrefs, stars).catch(() => {}); });
+    }, 800);
+    return () => clearTimeout(t);
+  }, [pushSyncKey, pushOn]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleLogin = u => { save("kyg-user", u); setUser(u); flash(`Welcome, ${u.name}!`); };
   const handleLogout = () => { save("kyg-user", null); setUser(null); flash("Signed out"); };
 
@@ -5838,6 +5967,7 @@ export default function App() {
       tagline: e.tagline || "", summary: e.summary || e.note || "",
       channel: e.channel || "", channelUrl: "",
       round: e.round || "", resultText: e.resultText || "", tour: e.tour || "", setScore: e.setScore || "",
+      stage: e.stage || "", stageTier: e.stageTier || "",
       fromApi: true,
     }));
 
@@ -5855,7 +5985,7 @@ export default function App() {
   // Must-watch games lead even within "happening now" — a live US Open
   // semifinal shouldn't be buried under a stack of live baseball.
   const live = visible.filter(g => g.status === "live" && g.dateKey === todayK)
-    .sort((a,b) => (b.verdict-a.verdict) || (sportPriority(a.league)-sportPriority(b.league)));
+    .sort((a,b) => (stageRank(b)-stageRank(a)) || (b.verdict-a.verdict) || (sportPriority(a.league)-sportPriority(b.league)));
   const todayNonHero = visible.filter(g => g.dateKey === todayK && g !== hero && g.status !== "live");
 
   // If no curated Editor's Pick exists for today, promote the highest-verdict
@@ -5867,7 +5997,7 @@ export default function App() {
     // (e.g. Week 1 college volleyball), not whichever happened to load first.
     const candidates = visible
       .filter(g => g.dateKey === todayK && g.status !== "live")
-      .sort((a,b) => (b.verdict - a.verdict) || (sportPriority(a.league) - sportPriority(b.league)));
+      .sort((a,b) => (stageRank(b) - stageRank(a)) || (b.verdict - a.verdict) || (sportPriority(a.league) - sportPriority(b.league)));
     hero = candidates[0] || null;
   }
   // Notification deep-link: if we arrived via /?league=&home=&away=, make that
@@ -5885,7 +6015,7 @@ export default function App() {
   // Everything else (filler live games, low-stakes) goes to the condensed,
   // expandable "every other game" section so every game is still accounted for.
   const isNotable = g => g.verdict >= 4 || (!g.fromApi && g.verdict >= 3);
-  const rest = restPool.filter(isNotable).sort((a,b)=>(b.verdict-a.verdict) || (sportPriority(a.league)-sportPriority(b.league)));
+  const rest = restPool.filter(isNotable).sort((a,b)=>(stageRank(b)-stageRank(a)) || (b.verdict-a.verdict) || (sportPriority(a.league)-sportPriority(b.league)));
   const otherGames = restPool.filter(g => !isNotable(g)).sort((a,b)=>(b.verdict-a.verdict) || (sportPriority(a.league)-sportPriority(b.league)));
 
   const starCount = (stars.leagues?.length||0) + (stars.teams?.length||0);
@@ -5894,12 +6024,12 @@ export default function App() {
   const TABS = [
     { id: "today", label: "Today" },
     { id: "calendar", label: "Calendar" },
+    { id: "alerts", label: `Alerts${alertCount?` · ${alertCount}`:""}` },
     { id: "news", label: "News" },
     { id: "events", label: "Events" },
     { id: "standings", label: "Standings" },
     { id: "players", label: "Players" },
     { id: "101", label: "Sports 101" },
-    { id: "alerts", label: `Alerts${alertCount?` · ${alertCount}`:""}` },
     { id: "edit", label: "Follow ★" },
     { id: "feedback", label: "Feedback" },
   ];
@@ -5977,6 +6107,7 @@ export default function App() {
       <main style={{ maxWidth: 760, margin: "0 auto", padding: "22px 18px 80px" }}>
         {tab === "today" && (
           <>
+            {pushOn === false && <AlertsNudge onGo={() => { setTab("alerts"); window.scrollTo(0, 0); }} />}
             <WeekRundown liveEvents={appLiveEvents} stars={stars} />
             <FilterBar filters={filters} setFilters={setFilters} games={allToday.filter(g => g.dateKey === todayK)} />
             {appLiveStatus === "done" && (
@@ -6033,7 +6164,7 @@ export default function App() {
         {tab === "events" && <EventsTab />}
         {tab === "standings" && <StandingsTab />}
         {tab === "players" && <PlayersTab target={playerTarget} />}
-        {tab === "alerts" && <AlertsTab prefs={prefs} onPrefChange={prefChange} gameAlerts={gameAlerts} calAlerts={calAlerts} stars={stars} />}
+        {tab === "alerts" && <AlertsTab prefs={prefs} pushPrefs={pushPrefs} onPrefChange={prefChange} gameAlerts={gameAlerts} calAlerts={calAlerts} stars={stars} alertGames={alertGames} onRemoveAlert={removeAlert} onPushChange={setPushOn} />}
         {tab === "edit" && <EditTab stars={stars} onToggleLeague={toggleLeague} onToggleTeam={toggleTeam} />}
         {tab === "101" && <Sports101Tab />}
         {tab === "feedback" && <FeedbackTab />}

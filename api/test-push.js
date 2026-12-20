@@ -1,9 +1,10 @@
 // api/test-push.js — sends a notification to ONE device on demand (the test
-// buttons), so you can preview/iterate. body.kind: 'daily' (default) or 'big'.
+// buttons), so you can preview/iterate. body.kind: 'daily' (default), 'big' or 'soon'.
 
 import {
   setVapid, getTodayGames, pickTopGames, buildPayload, sendPush,
   getBigGames, bigGamesFor, buildBigTodayPayload, buildBigWeekPayload, ctToday, ctAddDays,
+  soonGamesFor, buildSoonPayload,
 } from './_push.js';
 
 export default async function handler(req, res) {
@@ -38,6 +39,18 @@ export default async function handler(req, res) {
       : JSON.stringify({ title: '🏆 Playoff alerts are on', body: 'No playoff or finals games in the next week. We\'ll ping you the day they start.', url: '/' });
     const result = await sendPush(wp, sub, payload, supabaseUrl, supabaseKey);
     return res.status(200).json({ result, games: week.length });
+  }
+
+  // Starting-soon preview: the next belled or title game in the coming week,
+  // shown as if it were 30 minutes away.
+  if (kind === 'soon') {
+    const today = ctToday();
+    const titles = (await getBigGames(today, ctAddDays(today, 6))).filter(g => g.isTitle);
+    const next = soonGamesFor(sub, titles, Date.now(), 7 * 24 * 60).sort((a, b) => a.start - b.start)[0];
+    const payload = next ? buildSoonPayload({ ...next, mins: 30 })
+      : JSON.stringify({ title: '🔔 Game alerts are on', body: 'Tap the bell on any game and we\'ll ping you 30 minutes before it starts.', url: '/' });
+    const result = await sendPush(wp, sub, payload, supabaseUrl, supabaseKey);
+    return res.status(200).json({ result, game: next || null });
   }
 
   const games = await getTodayGames();
