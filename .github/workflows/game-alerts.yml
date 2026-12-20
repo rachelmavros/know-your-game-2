@@ -1,0 +1,28 @@
+# Sends "starts in 30 min" alerts for belled games and championship games.
+# Vercel's free plan only runs crons once a day, so GitHub calls the app's
+# notify endpoint every 15 minutes instead. GitHub may run a few minutes late;
+# the endpoint looks 45 minutes ahead and remembers what it already sent.
+#
+# If CRON_SECRET is set in Vercel, add the same value as a repository secret
+# named CRON_SECRET (Settings → Secrets and variables → Actions).
+name: Game alerts
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Send starting-soon alerts
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL || 'https://know-your-game-ochre.vercel.app' }}
+        run: |
+          auth=()
+          if [ -n "$CRON_SECRET" ]; then auth=(-H "Authorization: Bearer $CRON_SECRET"); fi
+          curl -fsS --max-time 60 "${auth[@]}" "$SITE_URL/api/notify?kind=soon"
+          echo

@@ -210,7 +210,7 @@ async function fetchLeagueBig(league, path, startKey, endKey) {
     const { series, stakes, hot } = stakesFor(comp, H, A, knockout);
     const title = TITLE_RE.test(headline);
     out.push({
-      league, dateKey, time: ctTime(iso), network,
+      league, dateKey, time: ctTime(iso), network, startMs: Date.parse(iso) || null,
       home: (H.team && H.team.displayName) || '', away: (A.team && A.team.displayName) || '',
       homeShort: nickname(H), awayShort: nickname(A),
       // "World Series - Game 6" → "World Series · Game 6"
@@ -282,4 +282,77 @@ export function buildBigWeekPayload(games) {
   const lines = pick.map(g => `${dayName(g.dateKey)} · ${g.stage}: ${g.awayShort} at ${g.homeShort}${g.stakes ? ` — ${g.stakes}` : ''}`);
   if (games.length > pick.length) lines.push(`+${games.length - pick.length} more · See the week →`);
   return JSON.stringify({ title, body: lines.join('\n'), url: '/', tag: `bigweek-${games[0].dateKey}` });
+}
+
+// ─── Starting-soon alerts (belled games + championships) ───────────────────
+// Run every 15 minutes by a GitHub Actions schedule (.github/workflows/game-alerts.yml).
+
+// "2026-12-20" + "2:30 PM CT" → UTC epoch ms, honoring Central daylight time.
+export function ctStartMs(dateKey, time) {
+  const m = /(\d{1,2}):(\d{2})\s*(AM|PM)/i.exec(time || '');
+  if (!dateKey || !m) return null;
+  const [y, mo, d] = dateKey.split('-').map(Number);
+  const h = (+m[1] % 12) + (/pm/i.test(m[3]) ? 12 : 0);
+  const asUtc = Date.UTC(y, mo - 1, d, h, +m[2]);
+  // CST is UTC-6, CDT is UTC-5. Ask Intl which one applies on that date.
+  const zone = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', timeZoneName: 'short' })
+    .formatToParts(new Date(asUtc + 6 * 3600e3)).find(x => x.type === 'timeZoneName');
+  const offset = zone && /CDT/.test(zone.value) ? 5 : 6;
+  return asUtc + offset * 3600e3;
+}
+
+// Pros go by nickname ("Celtics"), colleges by school ("Louisville").
+const COLLEGE = new Set(['CFB', 'WVB', 'WCBB']);
+const TWO_WORD_MASCOT = /\s(Nittany Lions|Blue Devils|Tar Heels|Crimson Tide|Fighting Irish|Golden Gophers|Red Raiders|Blue Hens|Golden Hurricane|Mean Green|Sun Devils|Horned Frogs|Yellow Jackets|Demon Deacons|Scarlet Knights|Rainbow Wahine|Golden Bears|Golden Eagles|Lady Vols|Fighting Illini|Blue Raiders)$/;
+const shortName = (n, league) => {
+  const name = (n || '').replace(/^#\d+\s+/, '');
+  if (!COLLEGE.has(league)) return name.split(' ').slice(-1)[0];
+  const school = name.replace(TWO_WORD_MASCOT, '');
+  return school !== name ? school : name.split(' ').slice(0, -1).join(' ') || name;
+};
+const bellKey = g => `${g.dateKey}|${g.league}|${g.home || g.title || ''}|${g.away || ''}`;
+
+// Games a subscriber should hear about in the next `windowMin` minutes:
+// the ones they tapped the bell on, plus (unless turned off) every title game
+// in their chosen sports. Each comes back with a stable key for de-duping.
+export function soonGamesFor(sub, titleGames, nowMs, windowMin = 45) {
+  const prefs = sub.prefs || {};
+  const out = new Map();
+  const add = (g, kind) => {
+    const start = g.startMs || ctStartMs(g.dateKey, g.time);
+    if (!start) return;
+    const mins = (start - nowMs) / 60000;
+    if (mins <= 0 || mins > windowMin) return;
+    const key = bellKey(g);
+    if (!out.has(key)) out.set(key, { ...g, start, mins: Math.round(mins), kind });
+  };
+  for (const g of (Array.isArray(prefs.bellGames) ? prefs.bellGames : [])) add(g, 'bell');
+  if (prefs.titleSoon !== false) {
+    const leagues = Array.isArray(prefs.bigLeagues) && prefs.bigLeagues.length ? prefs.bigLeagues : null;
+    for (const g of titleGames) if (!leagues || leagues.includes(g.league)) add(g, 'title');
+  }
+  return [...out.entries()].map(([key, g]) => ({ key, ...g }));
+}
+
+// "🏆 NCAA Volleyball · National Championship starts in 30 min"
+export function buildSoonPayload(g) {
+  const isTitle = g.kind === 'title' || g.stageTier === 'title' || g.isTitle;
+  const icon = isTitle ? '🏆' : '🔔';
+  const matchup = g.away && g.home ? `${g.awayShort || shortName(g.away, g.league)} at ${g.homeShort || shortName(g.home, g.league)}` : (g.title || 'Your game');
+  const lead = g.stage || matchup;
+  const title = `${icon} ${lead} starts in ${g.mins} min`;
+  const time = (g.time || '').replace(/\s*CT$/, '');
+  const net = g.network || g.channel || '';
+  const body = `${g.stage ? `${matchup} · ` : ''}${time} CT${net ? ` on ${net}` : ''}${g.stakes ? `\n${g.stakes}` : ''}`;
+  const url = g.away && g.home ? deepLink(g) : '/';
+  return JSON.stringify({ title, body, url, tag: `soon-${g.key}` });
+}
+
+// Morning-of reminder: every game the subscriber belled for today.
+export function buildMorningPayload(games) {
+  const sorted = [...games].sort((a, b) => (ctStartMs(a.dateKey, a.time) || 0) - (ctStartMs(b.dateKey, b.time) || 0));
+  const line = g => `${g.stageTier === 'title' ? '🏆' : (BIG_EMOJI[g.league] || '📣')} ${g.away && g.home ? `${shortName(g.away, g.league)} at ${shortName(g.home, g.league)}` : g.title} · ${(g.time || 'TBD').replace(/\s*CT$/, '')}${g.channel ? ` on ${g.channel}` : ''}`;
+  const title = games.length === 1 ? `🔔 Today: ${line(sorted[0]).replace(/^\S+\s/, '')}` : `🔔 You have ${games.length} games today`;
+  const body = games.length === 1 ? (sorted[0].stage || 'You set an alert for this one.') : sorted.slice(0, 5).map(line).join('\n');
+  return JSON.stringify({ title, body, url: '/', tag: `morning-${sorted[0].dateKey}` });
 }
