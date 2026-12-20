@@ -1,5 +1,6 @@
 // api/_push.js — shared helpers for personalized push notifications.
 // (Underscore prefix = not a routable endpoint, just an import.)
+import { TITLE_RE, BIG_REGULAR_RE, stageName, classifyStage } from './_stage.js';
 import webpush from 'web-push';
 import { fetchScoreboardRange } from './_espn.js';
 
@@ -137,10 +138,6 @@ const BIG_PATHS = {
 };
 export const BIG_LEAGUES = Object.keys(BIG_PATHS);
 // Title games — anything that crowns a champion. Matched against ESPN's note headline.
-const TITLE_RE = /world series|super bowl|nba finals|wnba finals|stanley cup final|mls cup(?! playoffs)|national championship|cup - championship|volleyball championship - (championship|final)/i;
-// Non-postseason games that still count: in-season cup knockouts, conference title games.
-const BIG_REGULAR_RE = /cup - (championship|semifinal|quarterfinal)|conference championship|championship game/i;
-
 const dayName = dk => new Date(dk + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
 const nickname = c => (c.team && (c.team.shortDisplayName || c.team.name)) || '';
 
@@ -161,17 +158,6 @@ function stakesFor(comp, H, A, isFootball) {
   // Single games in a bracket (NFL/CFB/MLS/wild-card rounds): one and done.
   if (isFootball || (s && s.totalCompetitions === 1)) return { series: '', stakes: 'Win or go home', hot: true };
   return { series: '', stakes: '', hot: false };
-}
-
-// "World Series - Game 6" → "World Series · Game 6". Names the league when the
-// round alone is ambiguous ("Eastern Conference Playoffs" could be any sport).
-function stageName(league, headline) {
-  const stage = (headline || `${league} Playoffs`)
-    .replace(/NCAA Women's Volleyball Championship/i, 'NCAA Volleyball')
-    .replace(/NCAA Women's Basketball Championship/i, 'March Madness')
-    .replace(/\s+-\s+/g, ' · ');
-  const selfNamed = stage.includes(league) || TITLE_RE.test(stage) || /\b(AFC|NFC|CFP)\b|volleyball|march madness/i.test(stage);
-  return selfNamed ? stage : `${league} ${stage}`;
 }
 
 async function fetchLeagueBig(league, path, startKey, endKey) {
@@ -201,14 +187,7 @@ async function fetchLeagueBig(league, path, startKey, endKey) {
     seen.add(ev.id);
     const comp = (ev.competitions || [])[0];
     if (!comp) continue;
-    // MLS (and other soccer) skip notes and use custom season types, but the
-    // season slug still says "eastern-conference-playoffs---semifinals".
-    const slug = (ev.season && ev.season.slug) || '';
-    const slugTitle = /playoff|final|cup/i.test(slug)
-      ? slug.split('---').map(p => p.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())).join(' - ')
-      : '';
-    const headline = ((comp.notes || [])[0] || {}).headline || slugTitle;
-    const post = (ev.season && ev.season.type === 3) || (comp.series && comp.series.type === 'playoff') || !!slugTitle;
+    const { headline, postseason: post } = classifyStage(league, ev, comp);
     if (!post && !BIG_REGULAR_RE.test(headline)) continue;
     // College bowl season is ~40 games; only the playoff itself is alert-worthy.
     if (league === 'CFB' && !/playoff|cfp|national championship/i.test(headline)) continue;
